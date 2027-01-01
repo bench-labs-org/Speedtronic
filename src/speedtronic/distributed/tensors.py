@@ -4,16 +4,26 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import torch
 
+from .._io import ensure_private_dir
+
 
 def cpu_tensor(value: torch.Tensor) -> torch.Tensor:
-    # Clone after moving/contiguing: CPU parameters can share storage (for
-    # example tied embeddings), which safetensors rejects.
-    return value.detach().to(device="cpu").contiguous().clone()
+    # Tied weights can share storage, which safetensors rejects; ensure each
+    # returned tensor owns independent storage with as few copies as possible.
+    tensor = value.detach()
+    if tensor.device.type != "cpu":
+        tensor = tensor.to(device="cpu", copy=True)
+    else:
+        tensor = tensor.clone()
+    if not tensor.is_contiguous():
+        tensor = tensor.contiguous()
+    return tensor
 
 
 def cpu_state_dict(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -31,10 +41,35 @@ def save_safetensors(
     except ImportError as exc:  # pragma: no cover
         raise RuntimeError("safetensors is required for Speedtronic Hub files") from exc
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(path.parent)
     # Tied weights can share storage; safetensors requires independent buffers.
-    normalized = {key: cpu_tensor(value) for key, value in state.items()}
-    save_file(normalized, str(path), metadata=metadata or {})
+    normalized: dict[str, torch.Tensor] = {}
+    seen_ptrs: set[int] = set()
+    for key, value in state.items():
+        ptr = value.data_ptr()
+        if value.device.type == "cpu" and value.is_contiguous() and ptr not in seen_ptrs:
+            normalized[key] = value
+            seen_ptrs.add(ptr)
+        else:
+            copied = cpu_tensor(value)
+            normalized[key] = copied
+            seen_ptrs.add(copied.data_ptr())
+    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.tmp-", dir=path.parent)
+    os.close(descriptor)
+    temporary = Path(temporary_name)
+    try:
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:  # pragma: no cover
+            pass
+        save_file(normalized, str(temporary), metadata=metadata or {})
+        os.replace(temporary, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:  # pragma: no cover
+            pass
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def load_safetensors(path: str | os.PathLike[str]) -> dict[str, torch.Tensor]:

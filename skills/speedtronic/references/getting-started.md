@@ -1,19 +1,21 @@
+# Getting Started
+
 ## Speedtronic Documentation
 
-_Source-complete documentation for the Speedtronic 2.0.0 PyTorch training framework._
+_Source-complete documentation for the Speedtronic 3.0.0 PyTorch training framework._
 **GPU-agnostic PyTorch training, built for speed.**
 
-Speedtronic 2.0.0 is an alpha, architecture-neutral Python training framework. A run is assembled from a validated configuration, a registered `torch.nn.Module`, a data source, AdamW or hybrid Muon, an optional scheduler, precision handling, checkpoints, metrics, and—optionally—a Hub-backed DumbDiLoCo coordinator.
+Speedtronic 3.0.0 is an alpha, architecture-neutral Python training framework. A run is assembled from a validated configuration, a registered `torch.nn.Module`, a data source, AdamW or hybrid Muon, an optional scheduler, precision handling, checkpoints, metrics, reports, and—optionally—a pluggable-transport DumbDiLoCo coordinator.
 
 > **Info** — Documentation scope
 >
 >
-> This site documents every local implementation module, every top-level class and function, every method, the v1 and v2 repository tests, both shipped configurations, both examples, and the packaging surface. The [generated source inventory](references/project-structure.md) is rebuilt from the Python AST during the documentation build. Documentation coverage is not the same as runtime test coverage; see the [test map](references/glossary-and-tests.md).
+> This site documents every local implementation module, every top-level class and function, every method, the v1 and v2 repository tests, all shipped configurations, both examples, and the packaging surface. The [generated source inventory](https://speedtronic-docs.pages.dev/docs/reference/source-inventory) is rebuilt from the Python AST during the documentation build. Documentation coverage is not the same as runtime test coverage; see the [test map](https://speedtronic-docs.pages.dev/docs/appendix/test-map).
 >
 
 ### Capability map
 
-| Area | What Speedtronic 2.0.0 provides |
+| Area | What Speedtronic 3.0.0 provides |
 |---|---|
 | Devices | CPU, CUDA, and Apple MPS selection |
 | Model contract | Any module following Speedtronic's loss/batch protocol |
@@ -21,84 +23,75 @@ Speedtronic 2.0.0 is an alpha, architecture-neutral Python training framework. A
 | Optimization | AdamW, hybrid Muon/Muon+, cautious updates, gradient accumulation, clipping, warmup, cosine or constant schedule |
 | Precision | FP32, FP16, BF16, CUDA `GradScaler`, fused-AdamW probing |
 | Performance | Optional `torch.compile`, opt-in CUDA stream backprop, gradient checkpointing, worker prefetch, pinned memory |
-| Data | Deterministic synthetic data, streamed UTF-8 text, serialized datasets, programmatic datasets |
-| Persistence | Atomic local checkpoints with model/optimizer/scheduler/RNG/counters |
-| Distributed | Asynchronous DumbDiLoCo over a Hugging Face model repository |
-| Observability | Text/JSONL metrics plus callable, W&B, and TensorBoard hook adapters |
+| Data | Deterministic synthetic data, worker-sharded streaming text, pre-tokenized memmap files, serialized/programmatic datasets, token-weighted accumulation |
+| Persistence | Private atomic local checkpoints with model/optimizer/scheduler/data progress/RNG/counters, safe loading, `checkpoint list/inspect`, offline manifest + HTML report |
+| Distributed | Asynchronous DumbDiLoCo over Hugging Face Hub (default), filesystem, optional S3, or custom transports with secure checks and immutable versioned globals |
+| Observability | Tee console/file + JSONL/CSV metrics, bounded history, W&B/TensorBoard/MLflow hooks, lifecycle cleanup |
+| Tooling | `init`, strict `validate --check`, `plan`, `doctor`, paired `bench`, JSON `schema`, stdin/`--set` overrides, bundled training Agent Skill and `llms.txt`/Markdown mirrors |
 
 ### One-minute path
 
-1. [Install and run the CPU smoke test](references/getting-started.md).
-2. Read [core concepts](references/getting-started.md).
+1. [Install and run the CPU smoke test](getting-started.md).
+2. Read [core concepts](getting-started.md).
 3. Choose a tutorial: custom model, custom data, performance, checkpointing, or observability.
-4. Use the [configuration reference](references/configuration.md) and [complete source inventory](references/project-structure.md) while integrating.
+4. Use the [configuration reference](configuration.md) and [complete source inventory](https://speedtronic-docs.pages.dev/docs/reference/source-inventory) while integrating.
 
 ### System shape
 
 ```mermaid
 flowchart TD
-  A["CLI or Python API"] --> B["SpeedtronicConfig"]
-  B --> C["build_runtime"]
-  C --> D["Device and precision plan"]
-  C --> E["ModelRegistry and model"]
-  C --> F["Dataset and DataLoader"]
-  C --> G["AdamW and scheduler"]
-  C --> H["CheckpointManager"]
-  C --> I["MetricLogger"]
-  C --> J{"distributed.enabled?"}
-  J -->|true| K["DumbDiLoCoCoordinator"]
-  J -->|false| L["Trainer"]
-  K --> L
-  D --> L
-  E --> L
-  F --> L
-  G --> L
-  H --> L
-  I --> L
-  L --> M["Cycle batches and run optimizer steps"]
-  M --> N["Metrics and optional checkpoints"]
+  accTitle: Speedtronic runtime composition
+  accDescr: CLI or Python API builds a validated SpeedtronicConfig, which build_runtime turns into device and precision plan, model, data loader, optimizer, scheduler, checkpoint manager, and logger. An optional DumbDiLoCo coordinator wraps the trainer; training then cycles batches, performs optimizer steps, logs metrics, and writes optional checkpoints.
+  A["CLI or Python API"] --> B["SpeedtronicConfig validation"]
+  B --> C["build_runtime: device, precision, model, data, optimizer, scheduler, logger"]
+  C --> D{"distributed.enabled?"}
+  D -->|yes| E["DumbDiLoCoCoordinator"]
+  D -->|no| F["Trainer"]
+  E --> F
+  F --> G["Accumulate batches, optimizer step, metrics, checkpoints"]
 ```
 
 ### Documentation map
 
 #### Learn the system
 
-- [Architecture](references/architecture.md) explains composition, training order, and state ownership.
-- [Runtime and Trainer](references/architecture.md) documents the public training API and its contracts.
-- [Configuration](references/configuration.md) lists every field, default, normalization rule, and precedence edge case.
+- [Architecture](https://speedtronic-docs.pages.dev/docs/reference/architecture) explains composition, training order, and state ownership.
+- [Runtime and Trainer](training-api.md) documents the public training API and its contracts.
+- [Configuration](configuration.md) lists every field, default, normalization rule, and precedence edge case.
 
 #### Explore v2
 
-- [v2 overview](references/v2-overview-and-migration.md)
-- [Muon, Muon+, and cautious updates](references/optimizers.md)
-- [Out-of-order backprop scheduling](references/scheduling-and-shapes.md)
-- [Shape validation](references/scheduling-and-shapes.md)
-- [Migration and deferred decisions](references/v2-overview-and-migration.md)
+- [v2 overview](https://speedtronic-docs.pages.dev/docs/v2)
+- [Muon, Muon+, and cautious updates](optimizers.md)
+- [Out-of-order backprop scheduling](performance.md)
+- [Shape validation](performance.md)
+- [Migration and deferred decisions](migration.md)
 
 #### Build an integration
 
-- [Custom models](references/models-and-extensions.md)
-- [Custom data](references/data.md)
-- [Observability hooks](references/observability.md)
-- [DumbDiLoCo](references/distributed.md)
+- [Custom models](models.md)
+- [Custom data](data.md)
+- [Observability hooks](observability.md)
+- [DumbDiLoCo](distributed.md)
 
 #### Operate the framework
 
-- [Testing](references/operations.md)
-- [Packaging](references/operations.md)
-- [Troubleshooting](references/operations.md)
-- [Security and limitations](references/operations.md)
+- [Testing](https://speedtronic-docs.pages.dev/docs/operations/testing)
+- [Packaging](https://speedtronic-docs.pages.dev/docs/operations/packaging)
+- [Troubleshooting](troubleshooting.md)
+- [Security and limitations](security-and-limitations.md)
+- [Training Agent Skill](https://speedtronic-docs.pages.dev/docs/operations/agent-skill)
 
 ### Project identity
 
 - Package/distribution name: `speedtronic`
-- Version: `2.0.0`
-- Python: `>=3.10`
-- PyTorch: `>=2.1`
+- Version: `3.0.0`
+- Python: `>=3.11`
+- PyTorch: `>=2.6`
 - License: Apache-2.0
 - Default training device: `auto` → CUDA, then MPS, then CPU
 - Default checkpoint directory: `<run.output_dir>/checkpoints`
-- Distributed transport: Hugging Face model repository files
+- DumbDiLoCo transports: Hugging Face Hub (default), filesystem, optional S3, custom transport protocol
 
 
 ---
@@ -106,16 +99,39 @@ flowchart TD
 ## Local Quickstart
 
 _Install Speedtronic and run the bundled four-step CPU smoke configuration._
-This path runs entirely from a source checkout. It uses synthetic data, does not download a model or dataset, and does not require Hugging Face credentials.
+This path uses synthetic data, does not download a model or dataset, and does
+not require Hugging Face credentials. The installed package is self-sufficient
+because `speedtronic init` writes starter configurations from bundled templates.
 
 ### Prerequisites
 
-- Python 3.10 or newer
-- PyTorch 2.1 or newer
-- A writable checkout
+- Python 3.11 or newer
+- PyTorch 2.6 or newer
+- A writable working directory
 - For CPU-only installation, install an appropriate PyTorch CPU wheel first when needed
 
-### Install from source
+### Install and run from PyPI
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install speedtronic
+
+speedtronic init --template smoke
+speedtronic validate --config smoke.yaml --check
+speedtronic plan --config smoke.yaml
+speedtronic train --config smoke.yaml --device cpu
+```
+
+`speedtronic init` accepts `smoke`, `v2_smoke`, and `diloco`; use `--output`
+to choose a path and `--force` to overwrite an existing file. `validate --check`
+runs strict parsing plus preflight model/data/device shape checks, and `plan`
+prints optimizer routing and parameter/token/memory estimates before training.
+You can also install the bundled training Agent Skill with
+`speedtronic skill install --target both`.
+
+### Install from a source checkout
 
 ```bash
 cd /path/to/speedtronic
@@ -124,6 +140,8 @@ python3 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
 ```
+
+A source checkout also ships the templates under `configs/`.
 
 The package installs the `speedtronic` console command. The equivalent module entry point is:
 
@@ -135,9 +153,13 @@ python -m speedtronic --help
 
 ```bash
 speedtronic validate --config configs/smoke.yaml
+speedtronic validate --config configs/smoke.yaml --check
 ```
 
-Validation parses and normalizes configuration. It does **not** instantiate the model, open the selected data, resolve hardware, or run a forward pass.
+Plain `validate` parses, strictly type-checks, applies defaults, and prints the
+normalized redacted configuration. Add `--check` to verify data paths, model
+dimensions/shapes, and device/precision resolution without training; `plan`
+adds routing and resource estimates.
 
 The effective smoke configuration has these important properties:
 
@@ -163,7 +185,8 @@ speedtronic train --config configs/smoke.yaml --device cpu
 A successful run ends with output similar to:
 
 ```text
-completed steps=4 samples=8 tokens=256 loss=<value>
+completed steps=4 samples=8 tokens=256 loss=<value> elapsed_s=<seconds>
+artifacts: output_dir=runs/smoke checkpoint=... log_file=... report=... run_manifest=...
 ```
 
 Loss is stochastic for synthetic input and initialization state, so the exact value is not contractual.
@@ -171,11 +194,19 @@ Loss is stochastic for synthetic input and initialization state, so the exact va
 Artifacts are written beneath:
 
 ```text
-runs/smoke/checkpoints/
-├── latest.json
-├── step_000000000002.pt
-└── step_000000000004.pt
+runs/smoke/
+├── checkpoints/
+│   ├── latest.json
+│   ├── step_000000000002.pt
+│   └── step_000000000004.pt
+├── run_manifest.json
+└── report.html
 ```
+
+`run_manifest.json` records package/device/config provenance and timings;
+`report.html` is a self-contained offline loss/throughput report. Use
+`--summary-json summary.json` for a machine-readable completion summary and
+`--quiet` to suppress per-step console lines while still writing files.
 
 The pointer is:
 
@@ -246,31 +277,30 @@ result = train_from_config(
 print(result.steps, result.samples, result.tokens, result.final_loss)
 ```
 
-> **Tip** — Configure the scheduler horizon explicitly
+> **Tip** — Scheduler horizon
 >
 >
-> `SchedulerConfig.max_steps` defaults to 1000. When a shorter `run.max_steps` is
-> set and the scheduler is left at that default, Speedtronic 2.0 automatically
-> adopts the run target so the schedule ends with training. Set
-> `scheduler.max_steps` explicitly when you want a horizon that differs from the
-> run target.
+> An omitted `scheduler.max_steps` defaults to the effective run/data target; an
+> explicit value (including `1000`) is preserved. CLI `--max-steps` overrides the
+> run, data, and scheduler targets for that invocation.
 >
 
 ### What the four steps execute
 
 For each global step:
 
-1. Fetch two synthetic microbatches.
+1. Fetch two synthetic microbatches (deterministic and seed-reproducible).
 2. Run each through the reference model in FP32.
 3. Compute a causal-language-model loss.
 4. Backpropagate each loss divided by two.
-5. Clip only if `optimizer.grad_clip` is configured.
+5. Clip only if `optimizer.grad_clip` is configured; optionally skip and log
+   non-finite loss/gradients when `optimizer.finite_check` is enabled.
 6. Perform one AdamW update.
 7. Advance the cosine scheduler.
-8. Emit `train_step` metrics.
-9. Save a checkpoint at steps 2 and 4.
+8. Emit `train_step` metrics (with progress/ETA).
+9. Save a checkpoint at steps 2 and 4 and write manifest/report at completion.
 
-Continue with [core concepts](references/getting-started.md) or the [architecture reference](references/architecture.md).
+Continue with [core concepts](getting-started.md) or the [architecture reference](https://speedtronic-docs.pages.dev/docs/reference/architecture).
 
 
 ---
@@ -293,11 +323,13 @@ SpeedtronicConfig
 ├── checkpoint
 ├── logging
 ├── distributed
+├── shape_validation
 ├── gradient_checkpointing
-└── compile
+├── compile
+├── ooo_backprop / ooo_streams
 ```
 
-The runtime composition root, `build_runtime()`, converts that declarative description into concrete objects. Configuration validation is deliberately structural and lightweight; it does not guarantee that a data path exists or that a custom model can train.
+The runtime composition root, `build_runtime()`, converts that declarative description into concrete objects. Config parsing strictly validates types, cross-section dimensions/vocab, and output path containment; `speedtronic validate --check` / `plan` additionally verify local data paths and model construction.
 
 ### Microbatch versus optimizer step
 
@@ -336,7 +368,7 @@ The built-in causal loader emits:
 {
     "input_ids": LongTensor[batch, sequence],
     "labels": LongTensor[batch, sequence],
-    "attention_mask": BoolTensor[batch, sequence],
+    # optional; present only when sequences were padded, for bool attention_mask
 }
 ```
 
@@ -350,9 +382,12 @@ A model can return:
 - `{"loss": loss, ...}`;
 - `{"logits": logits, ...}` plus compatible labels;
 - a tuple/list whose first item is a loss;
-- a tuple/list whose first item is 3-D causal logits.
+- a tuple/list whose first item is 3-D causal logits with compatible labels.
 
-A bare tensor is always interpreted as a loss, not logits. Extra metrics returned in an output mapping are not currently forwarded to `MetricLogger`.
+A bare tensor is a loss only when it is scalar/not 3-D. A raw 3-D tensor without
+compatible labels is rejected with a clear error instead of being treated as a
+loss. Extra metrics returned in an output mapping are not currently forwarded to
+`MetricLogger`; emit metrics through hooks/events instead.
 
 ### Precision resolution
 
@@ -362,19 +397,27 @@ A bare tensor is always interpreted as a loss, not logits. Extra metrics returne
 - CUDA without BF16 support → FP16 plus `GradScaler`;
 - CPU or MPS → FP32.
 
-Explicit FP16 on CPU and mixed precision on MPS fall back to FP32. Unsupported BF16 on CUDA also falls back. Explicit CPU BF16 is not capability-checked by Speedtronic.
+Explicit FP16 on CPU and mixed precision on MPS fall back to FP32 with a
+`RuntimeWarning` and `PrecisionPlan.fallback_reason`. Unsupported BF16 on CUDA
+also falls back. Explicit CPU BF16 is not capability-checked by Speedtronic;
+`plan` reports fallback reasons.
 
 ### Checkpoint versus distributed global state
 
-A local trainer checkpoint contains model, optimizer, scheduler, scaler, counters, RNG, redacted config, and coordinator state. It is saved beneath the local filesystem.
+A local trainer checkpoint contains model, optimizer, scheduler, scaler,
+counters, persisted data progress (microbatches), RNG, scrubbed config, and
+coordinator state. It is written atomically under the local filesystem with
+owner-only permissions.
 
 DumbDiLoCo additionally maintains:
 
-- a Hub-global model and outer step;
+- a transport-global immutable model version and outer step metadata;
 - a master's local processed-delta ledger and Nesterov momentum;
-- per-node baselines and cached global files.
+- per-node baselines, one bounded pending upload, and repo-scoped cached global files.
 
-These are separate state domains. A worker restart begins from the latest global version it can read, not from an exact continuation of its DataLoader or partial inner loop.
+These are separate state domains. Resume restores the latest installed global
+baseline and skips persisted data microbatches; worker restart checks for a newer
+global version before local work continues.
 
 ### DumbDiLoCo vocabulary
 
@@ -383,12 +426,12 @@ These are separate state domains. A worker restart begins from the latest global
 | Local step | One completed local AdamW optimizer update |
 | Inner step | A local step; the name emphasizes that it belongs to the local objective |
 | Inner boundary | `local_step % inner_steps == 0` |
-| Baseline | Model state captured at the last successful upload or global installation |
+| Baseline | Model state captured at the last installed global (or initial model) |
 | Pseudo-gradient | `baseline - current`; not an autograd gradient |
 | Outer round | One successful master aggregation/publication |
 | Outer step | Monotonic integer published in `global/step_count.json` |
 | Node delta | Floating-state safetensors plus path/header metadata |
-| Global model | Complete CPU-cloned `state_dict` published by the master |
+| Global model | Complete CPU-cloned `state_dict` at immutable `global/step_<n>.safetensors` |
 
 ### State ownership
 
@@ -400,7 +443,7 @@ These are separate state domains. A worker restart begins from the latest global
 | CUDA scaler | `GradScaler` | Yes | No |
 | Step/sample/token counters | `Trainer` | Yes | No |
 | Global RNG | Python/NumPy/PyTorch | Yes | No |
-| DataLoader position | PyTorch loader/workers | No | No |
+| DataLoader position | `Trainer` microbatch counter + seeded generator | Yes (`data_progress`) | No |
 | Global outer model | `MasterOuterLoop` | Master state | Yes |
 | Processed deltas | `MasterOuterLoop` | Master state | No |
 | Nesterov momentum | `MasterOuterLoop` | Master state | No |
@@ -411,7 +454,8 @@ These are separate state domains. A worker restart begins from the latest global
 - **Model factory:** `ModelRegistry` / `register_model`
 - **Gradient checkpointing:** `model.set_gradient_checkpointing(enabled)`
 - **Dataset and tokenizer:** `build_dataloader(dataset=..., tokenizer=...)`
+- **Distributed transport:** implement `SyncTransport` and inject `hub=` or `build_transport`
 - **Coordinator:** implement the `SyncCoordinator` protocol
-- **Metrics:** callables or objects with `on_event(event, payload)`
+- **Metrics:** callables or objects with `on_event(event, payload)` and optional `finish()`/`close()`
 
-See [architecture](references/architecture.md), [extensions](references/models-and-extensions.md), and [DumbDiLoCo](references/distributed.md).
+See [architecture](https://speedtronic-docs.pages.dev/docs/reference/architecture), [extensions](models.md), and [DumbDiLoCo](distributed.md).

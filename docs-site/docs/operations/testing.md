@@ -2,7 +2,7 @@
 id: testing
 title: Testing and Development
 sidebar_label: Testing
-description: Development setup, prescribed quality commands, test inventory, coverage evidence, and major untested paths.
+description: Development setup, quality gates, test suite map, coverage threshold, platform/CUDA policy, and docs build gates.
 ---
 
 # Testing and development
@@ -10,191 +10,105 @@ description: Development setup, prescribed quality commands, test inventory, cov
 ## Development install
 
 ```bash
-cd /path/to/speedtronic
+git clone https://github.com/bench-labs-org/Speedtronic.git
+cd Speedtronic
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e '.[dev]'
+python -m pip install -e '.[dev,docs]'
 ```
 
-The development extra installs:
-
-```text
-pytest>=7.4
-ruff>=0.5
-tomli>=2.0 on Python 3.10
-```
-
-Logging extras are separate.
+The `dev` extra installs pytest with plugins (`pytest-cov`, `pytest-timeout`,
+`pytest-randomly`), Ruff, and mypy. The `docs` extra installs Playwright and
+PyMuPDF for the documentation PDF pipeline. Logging, S3, and release extras are
+separate.
 
 ## Prescribed checks
 
 ```bash
-python -m pytest -q
-python -m ruff check src tests examples
-python -m ruff format --check src tests examples
-python -m compileall src
+pytest -q --cov=speedtronic --cov-fail-under=70
+ruff check src tests examples
+ruff format --check src tests examples
+mypy src/speedtronic
+python -m compileall -q src
+python docs-site/scripts/build_skill.py --check
+python docs-site/scripts/generate_llms.py --check
+python docs-site/scripts/validate_skill_links.py
 ```
 
-Pytest uses the `tests/` directory and `-ra`. Ruff targets Python 3.10 and a 100-character line length.
+Pytest uses `tests/`, `pythonpath = ["src"]`, `-ra --strict-markers --timeout=60`,
+and markers including `cuda`. Tests run in randomized order by default; a
+shared fixture asserts no unhandled DumbDiLoCo thread errors and no leaked
+`speedtronic-diloco-*` threads after each test.
 
-## Test philosophy
+## Test suite map
 
-The suite is CPU-only and uses fake Hub behavior where possible. It avoids network credentials and real accelerator requirements.
+The generated [source inventory](../reference/generated-source-inventory) is
+the authoritative list of every test function and module symbol.
 
-The current repository defines the v1 suite plus the v2 optimizer, systems, and asynchronous distributed tests. The generated inventory is the authoritative count.
-
-## Test inventory
-
-### `tests/test_config.py`
-
-| Test | Verifies |
+| Test module | Primary coverage |
 |---|---|
-| `test_config_yaml_aliases_and_accumulation` | Top-level run aliases, accumulation derivation, compile mapping |
-| `test_config_round_trip` | Redacted save/load and equality |
-| `test_unknown_keys_and_invalid_batch` | Unknown root rejection and invalid batch divisibility |
-| `test_distributed_role_inference` | Enabled repo-bearing config defaults to master |
-| `test_secret_can_be_redacted_for_serialization` | Explicit serialization redaction and redacted file save |
+| `test_config.py` | YAML aliases/types, round-trip, secret redaction, precedence, path containment, early dimension/vocab/rope validation |
+| `test_model.py` | Reference forward/loss, weight tying, tiny MLP width, RoPE/dimension validation |
+| `test_precision_data.py` | Precision fallbacks/warnings, cached BF16 probe, text worker sharding, seeded DataLoader generators, shuffle warnings |
+| `test_training.py` | Accumulation math, checkpoints, resume data-position equivalence, finite loss/gradient skips, token-weighted loss, logits contract |
+| `test_distributed.py` | Pseudo-gradient sign/averaging, Nesterov formula, delta path parsing, tied-state safetensors |
+| `test_hub.py` | Fake Hub round trips, privacy verification, corrupt/non-finite/stale deltas, publish-before-commit rollback, cache scoping, retry backoff/permanent errors, protocol/immutable globals |
+| `test_v2_optimizers.py` | Routing, AdamW coverage, separate LRs, Muon+ normalization, batched Newton–Schulz, cautious native/fallback updates, closures, momentum dtype, bounds |
+| `test_v2_systems.py` | Shape profiles/warnings, logger teeing/filtering, bounded metric history, scheduler defaults, CPU OOO fallback |
+| `test_v2_distributed.py` | Async poll/upload lanes, restart races, boundary upload ordering, final/global events, fake clock polling, failure events, pending upload resume |
+| `test_v2_release.py` | Version sync, CLI init/validate/stdin/preflight, template shipping, config serialization |
+| `test_security.py` | Safe loading, pointer traversal, retention/corruption fallback, private permissions, runtime output paths, Hub path validation, config scrubbing |
+| `test_transports.py` | Filesystem/S3/custom transport round trips and selection |
+| `test_tools.py` | CLI plan/doctor/schema/bench/train/checkpoint, CSV hook, report card, memmap data, batched Muon |
+| `test_skill.py` | Skill bundle freshness/links, install/helper scripts, resume mismatch warning |
+| `test_cuda_gpu.py` | CUDA-marked (auto-skipped on CPU) bf16 matmul/backward smoke |
 
-### `tests/test_model.py`
+## Coverage and reliability policy
 
-| Test | Verifies |
-|---|---|
-| `test_reference_transformer_forward_and_loss` | Logit/loss shape and backward gradients |
-| `test_reference_transformer_weight_tying_and_checkpoint_hook` | Shared weights and checkpoint flag propagation |
-| `test_config_dimensions` | Default FFN width |
+CI enforces `--cov=speedtronic --cov-fail-under=70` (current suite is around
+74–75%). Hub/network behavior is tested with in-memory fakes and deterministic
+fake clocks/sleepers; no credentials are required. CUDA-specific paths are
+marked `cuda` and skip on CPU runners. Platform jobs run the suite on macOS and
+Windows in addition to Linux/Python 3.11–3.13.
 
-### `tests/test_precision_data.py`
+## Docs and artifact gates
 
-| Test | Verifies |
-|---|---|
-| `test_cpu_precision_defaults_to_fp32` | CPU auto FP32 and explicit CPU FP16 fallback |
-| `test_streaming_text_dataset_and_tuple_collate` | Text block emission and tuple collation |
-
-### `tests/test_training.py`
-
-| Test | Verifies |
-|---|---|
-| `test_trainer_runs_with_accumulation_and_checkpoint` | Three CPU steps, metric count, and checkpoint pointer |
-| `test_accumulation_scales_gradients_and_reports_mean_loss` | Mathematical gradient accumulation and mean loss |
-| `test_runtime_builds_reference_model` | Runtime composition and one reference-model step |
-
-### `tests/test_distributed.py`
-
-| Test | Verifies |
-|---|---|
-| `test_pseudo_gradient_direction_and_average` | Baseline-current sign and equal averaging |
-| `test_nesterov_outer_optimizer` | First Nesterov update formula and state shape |
-| `test_delta_path_parser` | Valid and invalid delta paths |
-| `test_tied_model_state_can_be_safetensors_serialized` | Clone behavior for tied storage |
-
-### `tests/test_hub.py`
-
-| Test | Verifies |
-|---|---|
-| `test_hub_transport_round_trip` | Fake global/delta upload-download and collaborator grant |
-| `test_master_skips_corrupt_delta_and_persists_processed_set` | Corrupt input is skipped and no state file is written |
-
-### `tests/test_v2_optimizers.py`
-
-Covers v2 config aliases, Newton–Schulz edge cases, Muon+ normalization,
-role-aware routing, hybrid/AdamW construction, closure forwarding, cautious
-masking, sparse rejection, and a CPU runtime smoke build.
-
-### `tests/test_v2_systems.py`
-
-Covers shape profiles and warning suggestions, standard-library logger
-compatibility, causal label alignment, scheduler defaults, and CPU OOO
-fallback.
-
-### `tests/test_v2_distributed.py`
-
-Covers asynchronous global polling, non-blocking delta dispatch, queue
-overflow, prepared resume, synchronous transport, and baseline retention on
-failure.
-
-### `tests/test_v2_release.py`
-
-Covers version synchronization, CLI redaction, and serialization of all v2
-configuration sections.
-
-## Coverage matrix
-
-| Area | Direct coverage | Important gaps |
-|---|---|---|
-| Config basics | Good scalar/alias/redaction coverage | Rare nested types and hardware/model compatibility |
-| Trainer accumulation | Good CPU scalar/list coverage | Resume equivalence, output-contract breadth |
-| Reference model | Basic forward/loss | RoPE, GQA, masks, causality, eval mode |
-| CPU precision | Partial | CUDA, MPS, fused, scaler resume |
-| Data | Basic plus worker sharding | Prefetch, custom tokenizer, loader builder |
-| Checkpoints | Basic existence and final-step save | Contents, retention, corruption, RNG |
-| Hub transport | Fake happy path | Retries, real SDK variants, cache fallback |
-| Outer optimizer | Basic formula and publish-path tests | Complex values and full recovery matrix |
-| Outer loop | Corrupt skip and lock-scope tests | Real Hub aggregation and crash recovery |
-| Coordinator | Async dispatch, poll, resume, stop coverage | Master/worker real Hub lifecycle |
-| CLI | Validation redaction and exit code | Parsing, overrides, train error mapping |
-| Logging/hooks | None | Cadence, JSONL, W&B, TensorBoard |
-| Compile/checkpoint fallback | None | Trainer fallback behavior |
-| Packaging/docs | Version, wheel, Twine, docs build gates | Platform matrix and CUDA runners |
-
-## v2 verification
-
-The v2 tests cover:
-
-- scalar and mapping optimizer configuration;
-- Muon routing, tied weights, Newton–Schulz, Muon+, and cautious wrapping;
-- sparse/non-matrix rejection;
-- CPU shape profiles and warning suggestions;
-- causal label alignment and scheduler synchronization;
-- CPU no-op OOO behavior;
-- asynchronous delta dispatch, queue overflow, failure, and baseline retention;
-- synchronous transport compatibility.
-
-CUDA stream parity, fused AdamW, and hardware-specific speedups require a CUDA
-runner and are not implied by the CPU suite.
-
-## Documentation coverage build
-
-The Docusaurus project has a separate coverage gate:
+The Docusaurus project runs prebuild generation/checking:
 
 ```bash
 cd docs-site
 npm ci
 npm run build
+python scripts/validate_pdf.py
 ```
 
-Before compilation it:
+Prebuild:
 
-1. parses every local source module with Python's AST;
-2. generates one inventory page for all modules, classes, functions, methods, tests, configs, and examples;
-3. validates inventory paths and symbol anchors;
-4. validates sidebar coverage.
+1. regenerates the AST-based source inventory and validates module/symbol/test/
+   sidebar coverage;
+2. regenerates `llms.txt`, per-page Markdown mirrors, and versioned snapshots;
+3. validates generated Agent Skill references and bundled copy separately.
 
-Docusaurus then fails on broken internal links and MDX issues.
+The build validates internal URLs and static assets. The PDF job builds both
+regular and large-print PDFs, adds bookmarks/tags/metadata/internal links,
+validates them (`validate_pdf.py`), checks docs fingerprints with
+`validate_release_artifacts.py`, and packages versioned release bundles with
+SHA-256 checksums in CI. A clean-wheel install smoke test runs the CLI
+(`init`, `validate --check`, one train step) in the distribution job.
 
-## Adding a source module
+## Adding a source module or test
 
-When adding a Python module under `src/speedtronic`:
-
-1. Curate its conceptual responsibility in an appropriate page.
-2. Ensure the generated inventory includes all declarations.
-3. Add or update tests.
-4. Add a link from the module coverage page if needed.
-5. Run all Python and docs checks.
-
-The generator requires no manual inventory edits; it rewrites the generated page.
+1. Add unit/integration tests with fakes rather than network/GPU assumptions.
+2. Keep public helpers typed; run `mypy src/speedtronic`.
+3. Update affected docs, regenerate skill references/bundles, llms mirrors, and
+   generated inventory.
+4. Run Ruff, mypy, coverage, docs build/PDF validation, and package checks.
 
 ## Code style
 
-The repository uses:
-
-- Ruff `E`, `F`, and `I` rules;
-- 100-character lines;
-- `from __future__ import annotations`;
-- dataclasses for configuration and results;
-- explicit fallback logging for optional capabilities.
-
-## Test-data safety
-
-Do not add real credentials to configs or tests. The fake Hub API stores bytes in memory and does not use network access.
+- Ruff rules `E`, `F`, `I`, 100-character line length, target Python 3.11.
+- `from __future__ import annotations`, dataclasses for config/results.
+- Explicit warning/fallback logging for optional capabilities.
+- Never commit real tokens/credentials; tests use fakes and temporary dirs.
 
 Related: [Test Map](../appendix/test-map), [Generated Source Inventory](../reference/generated-source-inventory), and [Troubleshooting](./troubleshooting).

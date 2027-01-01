@@ -10,6 +10,7 @@ from typing import Any
 
 import torch
 
+from ._io import ensure_private_dir
 from .checkpoint import CheckpointManager
 from .config import SpeedtronicConfig
 from .data import build_dataloader
@@ -47,7 +48,7 @@ def build_scheduler(
 ) -> torch.optim.lr_scheduler.LambdaLR:
     scheduler = config.scheduler
     warmup = max(0, int(scheduler.warmup_steps))
-    total = max(1, int(scheduler.max_steps))
+    total = max(1, int(scheduler.max_steps or 1))
     min_ratio = float(scheduler.min_lr_ratio)
 
     def factor(step: int) -> float:
@@ -62,12 +63,61 @@ def build_scheduler(
     return torch.optim.lr_scheduler.LambdaLR(optimizer, factor)
 
 
-def build_logger(config: SpeedtronicConfig) -> MetricLogger:
+def resolve_run_path(base: Path, value: str | os.PathLike[str]) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else base / path
+
+
+def build_hooks(logging_config: Any, *, base_dir: str | Path | None = None) -> list[Any]:
+    """Instantiate configured tracker adapters; optional packages load lazily."""
+
+    base = Path(base_dir) if base_dir is not None else Path.cwd()
+    hooks: list[Any] = []
+    tensorboard_dir = getattr(logging_config, "tensorboard_dir", None)
+    if tensorboard_dir:
+        from .integrations import TensorboardHook
+
+        resolved = resolve_run_path(base, tensorboard_dir)
+        hooks.append(TensorboardHook(log_dir=str(resolved)))
+    wandb_project = getattr(logging_config, "wandb_project", None)
+    if wandb_project:
+        from .integrations import WandbHook
+
+        hooks.append(
+            WandbHook(
+                project=wandb_project,
+                name=getattr(logging_config, "wandb_run_name", None),
+                mode=getattr(logging_config, "wandb_mode", None),
+            )
+        )
+    csv_file = getattr(logging_config, "csv_file", None)
+    if csv_file:
+        from .integrations import CsvHook
+
+        hooks.append(CsvHook(resolve_run_path(base, csv_file)))
+    mlflow_experiment = getattr(logging_config, "mlflow_experiment", None)
+    if mlflow_experiment:
+        from .integrations import MlflowHook
+
+        hooks.append(
+            MlflowHook(
+                experiment_name=mlflow_experiment,
+                tracking_uri=getattr(logging_config, "mlflow_tracking_uri", None),
+            )
+        )
+    return hooks
+
+
+def build_logger(config: SpeedtronicConfig, *, base_dir: str | Path | None = None) -> MetricLogger:
+    base = Path(base_dir) if base_dir is not None else Path(str(config.run.output_dir))
+    file_name = config.logging.file
+    json_name = config.logging.json_file
     return MetricLogger(
         level=config.logging.level,
-        file=config.logging.file,
-        json_file=config.logging.json_file,
+        file=str(resolve_run_path(base, file_name)) if file_name else None,
+        json_file=str(resolve_run_path(base, json_name)) if json_name else None,
         every_steps=config.logging.every_steps,
+        hooks=build_hooks(config.logging, base_dir=base),
     )
 
 
@@ -84,6 +134,13 @@ def build_runtime(
         config = SpeedtronicConfig.from_dict(config).validate()
     else:
         config.validate()
+    if max_steps is not None:
+        if int(max_steps) <= 0:
+            raise ValueError("max_steps must be positive")
+        config.run.max_steps = int(max_steps)
+        config.scheduler.max_steps = int(max_steps)
+    output_dir = Path(str(config.run.output_dir))
+    ensure_private_dir(output_dir)
     seed_everything(config.run.seed)
     resolved_device = resolve_device(device or config.run.device)
     precision = resolve_precision(config.precision, resolved_device)
@@ -94,16 +151,14 @@ def build_runtime(
         pin_memory_device=resolved_device.type == "cuda",
         vocab_size=config.model.vocab_size,
     )
-    checkpoint_directory = Path(config.checkpoint.directory)
-    if not checkpoint_directory.is_absolute():
-        checkpoint_directory = Path(config.run.output_dir) / checkpoint_directory
+    checkpoint_directory = resolve_run_path(output_dir, config.checkpoint.directory)
     checkpoint_manager = CheckpointManager(
         checkpoint_directory,
         every_steps=config.checkpoint.every_steps,
         keep_last=config.checkpoint.keep_last,
         enabled=config.checkpoint.enabled,
     )
-    logger = build_logger(config)
+    logger = build_logger(config, base_dir=output_dir)
     shape_report: ShapeReport = validate_startup_shapes(
         config, model, resolved_device, precision, logger=logger
     )
@@ -111,18 +166,16 @@ def build_runtime(
     scheduler = build_scheduler(optimizer, config)
     coordinator = None
     if config.distributed.enabled:
-        state_directory = Path(config.distributed.state_dir)
-        if not state_directory.is_absolute():
-            state_directory = Path(config.run.output_dir) / state_directory
+        state_directory = resolve_run_path(output_dir, config.distributed.state_dir)
+        cache_directory = resolve_run_path(output_dir, config.distributed.cache_dir)
         coordinator = DumbDiLoCoCoordinator(
             config.distributed,
             model,
             state_dir=state_directory,
+            cache_dir=cache_directory,
             logger=logger,
         )
-    effective_max_steps = (
-        max_steps if max_steps is not None else (config.data.max_steps or config.run.max_steps)
-    )
+    effective_max_steps = int(max_steps) if max_steps is not None else config.effective_max_steps
     trainer = Trainer(
         model,
         optimizer,
@@ -162,6 +215,7 @@ train = train_from_config
 
 
 __all__ = [
+    "build_hooks",
     "build_logger",
     "build_optimizer",
     "build_runtime",

@@ -6,6 +6,10 @@
   --ifm-color-primary-light: #6794ff;
   --ifm-color-primary-lighter: #739eff;
   --ifm-color-primary-lightest: #9db8ff;
+  --ifm-link-color: #2d59e6;
+  --ifm-link-hover-color: #2047b9;
+  --ifm-menu-color-active: #2d59e6;
+  --ifm-toc-link-color: #2d59e6;
   --ifm-code-font-size: 92%;
   --docusaurus-highlighted-code-line-bg: rgba(79, 124, 255, 0.12);
 }
@@ -18,15 +22,28 @@
   --ifm-color-primary-light: #a1beff;
   --ifm-color-primary-lighter: #b2caff;
   --ifm-color-primary-lightest: #e6edff;
+  --ifm-link-color: #9db8ff;
+  --ifm-link-hover-color: #c0d4ff;
+  --ifm-menu-color-active: #9db8ff;
+  --ifm-toc-link-color: #9db8ff;
 }
 
 .markdown table {
-  display: table;
+  display: block;
   width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .markdown table code {
-  white-space: nowrap;
+  white-space: normal;
+}
+
+[data-theme='dark'] .token.comment,
+[data-theme='dark'] .token.prolog,
+[data-theme='dark'] .token.doctype,
+[data-theme='dark'] .token.cdata {
+  color: #9aa8c7 !important;
 }
 
 .api-signature {

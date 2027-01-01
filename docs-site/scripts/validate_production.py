@@ -20,6 +20,7 @@ BUILD = ROOT / "build"
 # Assets that are expected to be copied verbatim from static/.
 REQUIRED_FILES = [
     Path("pdf/speedtronic-documentation.pdf"),
+    Path("llms.txt"),
 ]
 
 HREF = re.compile(r'(?:href|src)="([^"]+)"')
@@ -68,9 +69,7 @@ def main() -> int:
                 continue
             checked += 1
             if not route_exists(target):
-                problems.append(
-                    f"broken link on {page.relative_to(BUILD)}: {target}"
-                )
+                problems.append(f"broken link on {page.relative_to(BUILD)}: {target}")
 
     if problems:
         for problem in sorted(set(problems)):

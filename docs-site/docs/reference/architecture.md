@@ -15,28 +15,21 @@ Speedtronic separates the training engine from a reference architecture. `Traine
 
 ```mermaid
 flowchart TD
-  A["SpeedtronicConfig.load / from_dict"] --> B["build_runtime"]
-  B --> C["seed_everything"]
-  C --> D["resolve_device"]
-  D --> E["build_model through ModelRegistry"]
-  B --> F["build_dataloader"]
-  B --> G["build_optimizer"]
-  G --> H["build_scheduler"]
-  B --> I["CheckpointManager"]
-  B --> J["MetricLogger"]
-  B --> K{"distributed.enabled"}
-  K -->|true| L["DumbDiLoCoCoordinator"]
-  K -->|false| M["Trainer"]
-  E --> M
-  F --> M
-  H --> M
-  I --> M
-  J --> M
-  L --> M
-  M --> N{"resume requested?"}
-  N -->|yes| O["CheckpointManager.load_latest + Trainer.resume"]
-  N -->|no| P["Trainer.fit"]
-  O --> P
+  accTitle: Speedtronic runtime construction
+  accDescr: SpeedtronicConfig loads through build_runtime, which resolves device and precision and constructs the model, data loader, optimizer, scheduler, checkpoint manager, logger, and optional DumbDiLoCo coordinator. These feed the Trainer, which optionally restores a checkpoint and then runs fit.
+  A["SpeedtronicConfig"] --> B["build_runtime"]
+  B --> C["Resolve device and precision"]
+  B --> D["Build model, data, optimizer, scheduler, checkpoint, logger"]
+  B --> E{"distributed.enabled"}
+  E -->|yes| F["DumbDiLoCoCoordinator"]
+  E -->|no| G["Trainer"]
+  C --> G
+  D --> G
+  F --> G
+  G --> H{"resume requested?"}
+  H -->|yes| I["Load checkpoint + restore state"]
+  H -->|no| J["fit()"]
+  I --> J
 ```
 
 `build_runtime()` returns both the `Trainer` and `CheckpointManager`. `train_from_config()` keeps only the trainer and immediately calls `fit()`.
@@ -48,19 +41,23 @@ flowchart TD
 3. Resolve `auto`, CPU, CUDA, or MPS.
 4. Build the model through the process-global registry.
 5. Build the data source and DataLoader.
-6. Build AdamW, optionally probing fused mode.
+6. Build AdamW or hybrid Muon, optionally probing/using native cautious paths.
 7. Build a `LambdaLR` warmup/cosine or warmup/constant schedule.
-8. Resolve checkpoint paths under `run.output_dir`.
-9. Build the text/JSONL `MetricLogger`.
-10. Construct the DumbDiLoCo coordinator when enabled.
+8. Resolve checkpoint, logging, cache, and state paths under `run.output_dir` and create private directories.
+9. Build the `MetricLogger` (console tee + optional file/JSONL/CSV/hooks).
+10. Construct the DumbDiLoCo coordinator/transport when enabled.
 11. Compute the effective global step target.
 12. Construct the `Trainer`.
 13. Load the latest local checkpoint when resume was requested.
+
+Completed runtime runs write an offline `run_manifest.json` and `report.html` (when reporting is enabled).
 
 ## One global optimizer step
 
 ```mermaid
 flowchart TD
+  accTitle: One global optimizer step lifecycle
+  accDescr: A global step runs the microbatch loop for K accumulation steps with forward passes and loss divided by K. After all microbatches it optionally unscales and clips, performs the optimizer step and scheduler step, invokes the coordinator boundary, emits a metric, optionally writes an atomic checkpoint, and advances to the next global step.
   A["<b>Microbatch loop</b><br/>K = target / micro batch<br/>forward pass, backward of loss / K"]
   B{"All K microbatches done?"}
   C["<b>Optimizer update</b><br/>optional unscale + clip<br/>AdamW step, scheduler step<br/>coordinator boundary"]
@@ -94,27 +91,15 @@ Within a global step, Speedtronic performs:
 ## Module dependency map
 
 ```mermaid
-flowchart LR
+flowchart TD
+  accTitle: High-level module dependencies
+  accDescr: The CLI uses config and runtime. Runtime coordinates the registry, training services, and DumbDiLoCo. The trainer uses data, precision, profiling, and checkpointing. DumbDiLoCo uses the Hub transport, outer loop, and tensor format helpers.
   CLI["cli.py"] --> CFG["config.py"]
   CLI --> RT["runtime.py"]
-  RT --> REG["registry.py"]
-  RT --> DATA["data.py"]
-  RT --> PREC["precision.py"]
-  RT --> PROF["profiling.py"]
-  RT --> CKPT["checkpoint.py"]
+  RT --> CORE["trainer.py, data.py, precision.py, profiling.py, checkpoint.py"]
+  RT --> REG["registry.py to model.py"]
   RT --> DIST["distributed/diloco.py"]
-  RT --> TRAIN["trainer.py"]
-  TRAIN --> DATA
-  TRAIN --> PREC
-  TRAIN --> PROF
-  TRAIN --> CKPT
-  REG -. "lazy built-in import" .-> MODEL["model.py"]
-  DIST --> HUB["distributed/hub.py"]
-  DIST --> OUTER["distributed/outer.py"]
-  DIST --> TENSORS["distributed/tensors.py"]
-  HUB --> TENSORS
-  OUTER --> TENSORS
-  OUTER --> CKPT
+  DIST --> IO["distributed/hub.py, outer.py, tensors.py"]
 ```
 
 ## Feature boundaries
@@ -145,7 +130,7 @@ Capability-oriented features degrade rather than terminate local training:
 - unsupported fused AdamW construction falls back to regular AdamW;
 - `torch.compile` construction or runtime failure falls back to eager execution;
 - missing/failing gradient-checkpointing hooks log a warning;
-- Hub failures log and retry without terminating local training;
+- transient Hub failures retry with backoff and log; permanent errors on master setup/resume fail closed;
 - unsupported explicit mixed precision generally falls back to FP32, with the CPU BF16 caveat documented on the [precision page](./precision).
 
 ## Failure boundaries
@@ -158,17 +143,21 @@ Capability-oriented features degrade rather than terminate local training:
 | Metric hook error | Log warning and continue |
 | Compile failure | Disable compiled path and retry eagerly |
 | Fused AdamW failure | Use regular AdamW |
-| Hub transient/permanent error | Retry, log, and usually continue local training |
+| Hub transient error | Retry with backoff; log/continue local training |
+| Hub permanent/privacy error | Fail closed on master setup or permanent worker resume |
 | Resume with no checkpoint | Warn and start without restored state |
+| Non-finite loss/gradient (when `finite_check`) | Skip step, emit event, abort after 10 consecutive skips |
+| Resume config mismatch | Log warning and emit `resume_config_mismatch` |
 
-## v2 additions
+## v2/v3 additions
 
-- `optimizers.py` supplies role-aware Muon/AdamW routing, Newton–Schulz, Muon+, and cautious wrapping.
+- `optimizers.py` supplies role-aware Muon/AdamW routing, batched/optionally compiled Newton–Schulz, Muon+, separate LRs, and native cautious updates.
 - `shapes.py` validates effective batch/model dimensions before optimization.
 - `scheduling.py` assigns disjoint CUDA stage streams and falls back to sequential backward on CPU/MPS.
-- DumbDiLoCo now dispatches Hub work through bounded background I/O lanes.
+- DumbDiLoCo dispatches I/O through bounded background lanes and supports pluggable Hugging Face/filesystem/S3/custom transports with immutable versioned globals.
+- `plan.py`, `bench.py`, `report.py`, `schema.py`, and `skill_bundle.py` provide dry-run planning, paired benchmarks, offline reports, JSON Schema, and bundled Agent Skill installation.
 
-See the [v2 overview](/docs/v2) for the complete composition and compatibility notes.
+See the [v2 overview](/docs/v2) and [configuration reference](./configuration) for complete composition and compatibility notes.
 
 ## Source ownership
 

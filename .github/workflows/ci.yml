@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -25,75 +25,71 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install -e '.[dev]'
       - name: Ruff
         run: ruff check src tests examples && ruff format --check src tests examples
+      - name: Type check
+        run: mypy src/speedtronic
       - name: Tests
-        run: pytest -q
+        run: pytest -q --cov=speedtronic --cov-report=term-missing --cov-fail-under=70
       - name: Compile
         run: python -m compileall -q src
 
-  docs:
-    name: Documentation build
-    runs-on: ubuntu-latest
+  platform:
+    name: ${{ matrix.os }} Python 3.12
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: docs-site/package-lock.json
-      - name: Install documentation dependencies
-        run: npm ci --prefix docs-site
-      - name: Build documentation
-        run: npm run build --prefix docs-site
-      - name: Check working tree
-        run: git diff --exit-code -- docs-site/docs/reference/generated-source-inventory.md
-
-  pdf:
-    name: Documentation PDF
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: docs-site/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install dependencies
+      - name: Install
+        run: python -m pip install --upgrade pip && python -m pip install -e '.[dev]'
+      - name: Tests
+        run: pytest -q
+
+  docs:
+    name: Documentation and PDF
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Python documentation tools
+        run: python -m pip install "playwright>=1.63,<2" "pymupdf>=1.28,<2" && python -m playwright install --with-deps chromium
+      - name: Install documentation dependencies
+        run: npm ci --prefix docs-site
+      - name: Check generated Agent Skill references and versions
         run: |
-          npm ci --prefix docs-site
-          python -m pip install playwright pymupdf
-          python -m playwright install --with-deps chromium
-      - name: Build site and PDF
-        run: |
-          npm run build --prefix docs-site
-          python docs-site/scripts/build_pdf.py
-      - name: Validate PDF
-        run: |
-          python - <<'PY'
-          import pathlib, pymupdf
-          pdf = pathlib.Path("docs-site/static/pdf/speedtronic-documentation.pdf")
-          assert pdf.is_file(), "PDF was not produced"
-          assert pdf.stat().st_size > 200_000, "PDF is suspiciously small"
-          with pymupdf.open(pdf) as doc:
-              assert doc.page_count > 50, f"only {doc.page_count} pages"
-              text = " ".join(doc[i].get_text() for i in range(doc.page_count))
-          for needle in ("Speedtronic Documentation", "Local quickstart",
-                         "DumbDiLoCo", "Muon", "Glossary"):
-              assert needle in text, f"missing section: {needle}"
-          print(f"PDF OK: {doc.page_count} pages, {pdf.stat().st_size // 1024} KB")
-          PY
-      - name: Check working tree
+          python docs-site/scripts/build_skill.py --check
+          python docs-site/scripts/generate_llms.py --check
+          python docs-site/scripts/validate_skill_links.py
+          python docs-site/scripts/validate_release_artifacts.py
+      - name: Build documentation
+        run: npm run build --prefix docs-site
+      - name: Check generated inventory
         run: git diff --exit-code -- docs-site/docs/reference/generated-source-inventory.md
+      - name: Build PDF from the built site
+        run: python docs-site/scripts/build_pdf.py
+      - name: Validate PDF
+        run: python docs-site/scripts/validate_pdf.py
+      - name: Package versioned release artifacts
+        run: python docs-site/scripts/package_release_artifacts.py --output-dir /tmp/release-artifacts
 
   package:
     name: Distribution checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -105,13 +101,22 @@ jobs:
         run: |
           twine check dist/*
           check-wheel-contents dist/*.whl
+      - name: Clean-wheel install and smoke test
+        run: |
+          python -m venv /tmp/st-venv
+          /tmp/st-venv/bin/pip install dist/*.whl
+          cd /tmp
+          /tmp/st-venv/bin/speedtronic --version
+          /tmp/st-venv/bin/speedtronic init --template smoke -o smoke.yaml
+          /tmp/st-venv/bin/speedtronic validate --config smoke.yaml --check
+          /tmp/st-venv/bin/speedtronic train --config smoke.yaml --device cpu --max-steps 1 --output-dir /tmp/st-smoke
 
   skill:
     name: Agent skill
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -120,18 +125,4 @@ jobs:
       - name: Validate skill against the Agent Skills spec
         run: agentskills validate skills/speedtronic
       - name: Check size budget and internal links
-        run: |
-          python - <<'PY'
-          import pathlib, re, sys
-          root = pathlib.Path("skills/speedtronic")
-          skill = root / "SKILL.md"
-          lines = skill.read_text(encoding="utf-8").splitlines()
-          if len(lines) > 500:
-              sys.exit(f"SKILL.md is {len(lines)} lines; progressive disclosure budget is 500")
-          blob = "\n".join(p.read_text(encoding="utf-8") for p in sorted((root / "references").glob("*.md")))
-          targets = set(re.findall(r"\]\((references/[a-z0-9-]+\.md)\)", blob + skill.read_text(encoding="utf-8")))
-          missing = [t for t in sorted(targets) if not (root / t).exists()]
-          if missing:
-              sys.exit("broken skill links: " + ", ".join(missing))
-          print(f"SKILL.md {len(lines)} lines, {len(targets)} reference links OK")
-          PY
+        run: python docs-site/scripts/validate_skill_links.py

@@ -1,0 +1,861 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "checkpoint": {
+      "$ref": "#/$defs/CheckpointConfig"
+    },
+    "compile": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        }
+      ]
+    },
+    "data": {
+      "$ref": "#/$defs/DataConfig"
+    },
+    "distributed": {
+      "$ref": "#/$defs/DistributedConfig"
+    },
+    "gradient_checkpointing": {
+      "type": "boolean",
+      "default": false
+    },
+    "logging": {
+      "$ref": "#/$defs/LoggingConfig"
+    },
+    "model": {
+      "$ref": "#/$defs/ModelConfig"
+    },
+    "ooo_backprop": {
+      "type": "boolean",
+      "default": false
+    },
+    "ooo_streams": {
+      "type": "integer",
+      "default": 4
+    },
+    "optimizer": {
+      "$ref": "#/$defs/OptimizerConfig"
+    },
+    "precision": {
+      "$ref": "#/$defs/PrecisionConfig"
+    },
+    "run": {
+      "$ref": "#/$defs/RunConfig"
+    },
+    "scheduler": {
+      "$ref": "#/$defs/SchedulerConfig"
+    },
+    "shape_validation": {
+      "$ref": "#/$defs/ShapeValidationConfig"
+    },
+    "name": {
+      "type": "string"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "device": {
+      "type": "string"
+    },
+    "output_dir": {
+      "type": "string"
+    },
+    "max_steps": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "log_every": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "muon_plus": {
+      "type": "boolean"
+    },
+    "cautious": {
+      "type": "boolean"
+    },
+    "hub": {
+      "$ref": "#/$defs/DistributedConfig"
+    },
+    "diloco": {
+      "$ref": "#/$defs/DistributedConfig"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpeedtronicConfig",
+  "description": "Speedtronic training configuration (canonical schema plus accepted aliases).",
+  "$defs": {
+    "CheckpointConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "type": "string",
+          "default": "checkpoints"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "every_steps": {
+          "type": "integer",
+          "default": 500
+        },
+        "keep_last": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 3
+        },
+        "resume": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "DataConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "block_size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dataset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "drop_last": {
+          "type": "boolean",
+          "default": true
+        },
+        "max_steps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "micro_batch_size": {
+          "type": "integer",
+          "default": 1
+        },
+        "num_tokens": {
+          "type": "integer",
+          "default": 100000
+        },
+        "num_workers": {
+          "type": "integer",
+          "default": 0
+        },
+        "pin_memory": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "prefetch_factor": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "shuffle": {
+          "type": "boolean",
+          "default": false
+        },
+        "synthetic": {
+          "type": "boolean",
+          "default": true
+        },
+        "target_batch_size": {
+          "type": "integer",
+          "default": 1
+        },
+        "text_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "token_memmap_dtype": {
+          "type": "string",
+          "default": "uint32"
+        },
+        "token_memmap_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "token_weighted_loss": {
+          "type": "boolean",
+          "default": false
+        },
+        "vocab_size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      }
+    },
+    "DistributedConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "async_delta_upload": {
+          "type": "boolean",
+          "default": true
+        },
+        "async_global_poll": {
+          "type": "boolean",
+          "default": true
+        },
+        "cache_dir": {
+          "type": "string",
+          "default": ".speedtronic/hub"
+        },
+        "collaborators": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "delta_quantization": {
+          "type": "string",
+          "default": "none"
+        },
+        "delta_upload_overflow": {
+          "type": "string",
+          "default": "skip"
+        },
+        "delta_upload_queue_size": {
+          "type": "integer",
+          "default": 1
+        },
+        "delta_upload_shutdown_timeout": {
+          "type": "number",
+          "default": 5.0
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "inner_steps": {
+          "type": "integer",
+          "default": 500
+        },
+        "mode": {
+          "type": "string",
+          "default": "dumb_diloco"
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "outer_lr": {
+          "type": "number",
+          "default": 0.7
+        },
+        "outer_momentum": {
+          "type": "number",
+          "default": 0.9
+        },
+        "poll_interval": {
+          "type": "number",
+          "default": 60.0
+        },
+        "repo_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reset_inner_optimizer": {
+          "type": "boolean",
+          "default": true
+        },
+        "retry_attempts": {
+          "type": "integer",
+          "default": 6
+        },
+        "retry_initial": {
+          "type": "number",
+          "default": 1.0
+        },
+        "retry_max": {
+          "type": "number",
+          "default": 60.0
+        },
+        "role": {
+          "type": "string",
+          "default": "single"
+        },
+        "s3_endpoint_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "s3_region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "state_dir": {
+          "type": "string",
+          "default": ".speedtronic/diloco"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transport": {
+          "type": "string",
+          "default": "huggingface"
+        }
+      }
+    },
+    "LoggingConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "csv_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "every_steps": {
+          "type": "integer",
+          "default": 1
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "json_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "level": {
+          "type": "string",
+          "default": "INFO"
+        },
+        "metric_history_limit": {
+          "type": "integer",
+          "default": 1000
+        },
+        "mlflow_experiment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mlflow_tracking_uri": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "run_report": {
+          "type": "boolean",
+          "default": true
+        },
+        "tensorboard_dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "wandb_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "wandb_project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "wandb_run_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      }
+    },
+    "ModelConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "d_ff": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "d_model": {
+          "type": "integer",
+          "default": 256
+        },
+        "dropout": {
+          "type": "number",
+          "default": 0.0
+        },
+        "gradient_checkpointing": {
+          "type": "boolean",
+          "default": false
+        },
+        "max_seq_len": {
+          "type": "integer",
+          "default": 128
+        },
+        "n_head": {
+          "type": "integer",
+          "default": 8
+        },
+        "n_kv_head": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "n_layer": {
+          "type": "integer",
+          "default": 4
+        },
+        "name": {
+          "type": "string",
+          "default": "reference_transformer"
+        },
+        "rope_base": {
+          "type": "number",
+          "default": 10000.0
+        },
+        "tie_weights": {
+          "type": "boolean",
+          "default": true
+        },
+        "vocab_size": {
+          "type": "integer",
+          "default": 512
+        }
+      }
+    },
+    "OptimizerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "adamw_lr": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "betas": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "cautious": {
+          "type": "boolean",
+          "default": false
+        },
+        "compile_newton_schulz": {
+          "type": "boolean",
+          "default": false
+        },
+        "eps": {
+          "type": "number",
+          "default": 1e-08
+        },
+        "finite_check": {
+          "type": "boolean",
+          "default": false
+        },
+        "fused": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "grad_clip": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "lr": {
+          "type": "number",
+          "default": 0.0003
+        },
+        "muon_eps": {
+          "type": "number",
+          "default": 1e-07
+        },
+        "muon_lr": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "muon_momentum": {
+          "type": "number",
+          "default": 0.95
+        },
+        "muon_norm_eps": {
+          "type": "number",
+          "default": 1e-08
+        },
+        "muon_ns_steps": {
+          "type": "integer",
+          "default": 5
+        },
+        "muon_plus": {
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "type": "string",
+          "default": "adamw"
+        },
+        "weight_decay": {
+          "type": "number",
+          "default": 0.1
+        }
+      }
+    },
+    "PrecisionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dtype": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mode": {
+          "type": "string",
+          "default": "auto"
+        }
+      }
+    },
+    "RunConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_external_paths": {
+          "type": "boolean",
+          "default": false
+        },
+        "device": {
+          "type": "string",
+          "default": "auto"
+        },
+        "log_every": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max_steps": {
+          "type": "integer",
+          "default": 1000
+        },
+        "name": {
+          "type": "string",
+          "default": "speedtronic-run"
+        },
+        "output_dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "seed": {
+          "type": "integer",
+          "default": 1234
+        }
+      }
+    },
+    "SchedulerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_steps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "min_lr_ratio": {
+          "type": "number",
+          "default": 0.1
+        },
+        "name": {
+          "type": "string",
+          "default": "cosine"
+        },
+        "warmup_steps": {
+          "type": "integer",
+          "default": 100
+        }
+      }
+    },
+    "ShapeValidationConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "alignment": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": "auto"
+        },
+        "check_batch": {
+          "type": "boolean",
+          "default": true
+        },
+        "check_model": {
+          "type": "boolean",
+          "default": true
+        },
+        "check_sequence": {
+          "type": "boolean",
+          "default": true
+        },
+        "check_vocab": {
+          "type": "boolean",
+          "default": false
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "warn_on_cpu": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    }
+  }
+}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import warnings
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
@@ -14,6 +16,7 @@ class PrecisionPlan:
     use_scaler: bool
     autocast_enabled: bool
     device_type: str
+    fallback_reason: str | None = None
 
     @property
     def is_mixed_precision(self) -> bool:
@@ -57,43 +60,53 @@ def resolve_precision(config: Any, device: Any) -> PrecisionPlan:
 
     if requested == "auto":
         if device.type == "cuda":
-            try:
-                supported = bool(torch.cuda.is_bf16_supported())
-            except Exception:
-                supported = False
-            requested = "bf16" if supported else "fp16"
+            requested = "bf16" if _cuda_bf16_supported() else "fp16"
         else:
             # CPU autocast can support bf16 on recent PyTorch, but fp32 is the
             # portable and predictable default for arbitrary custom modules.
             requested = "fp32"
-
-    if requested == "bf16" and device.type == "cuda":
-        try:
-            if not torch.cuda.is_bf16_supported():
-                requested = "fp32"
-        except Exception:
-            requested = "fp32"
-    if requested in {"bf16", "fp16"} and device.type == "mps":
+    resolved = requested
+    reason: str | None = None
+    if resolved == "bf16" and device.type == "cuda" and not _cuda_bf16_supported():
+        resolved = "fp32"
+        reason = "CUDA BF16 is not supported on this device"
+    if resolved in {"bf16", "fp16"} and device.type == "mps":
         # MPS autocast support varies substantially across PyTorch releases.
         # Keep the run correct and let users opt into a backend-specific path.
-        requested = "fp32"
-    if requested == "fp16" and device.type == "cpu":
+        resolved = "fp32"
+        reason = "mixed precision is not enabled for MPS"
+    if resolved == "fp16" and device.type == "cpu":
         # CPU training has no CUDA-style GradScaler path; fp32 is the safe
         # correctness fallback for an explicit fp16 request.
-        requested = "fp32"
+        resolved = "fp32"
+        reason = "CPU has no CUDA GradScaler path for FP16"
+    if resolved != requested:
+        message = f"precision {requested!r} fell back to {resolved!r} on {device}: {reason}"
+        warnings.warn(message, RuntimeWarning, stacklevel=2)
 
     dtype = {
         "bf16": torch.bfloat16,
         "fp16": torch.float16,
         "fp32": torch.float32,
-    }[requested]
+    }[resolved]
     return PrecisionPlan(
-        mode=requested,
+        mode=resolved,
         dtype=dtype,
-        use_scaler=requested == "fp16" and device.type == "cuda",
-        autocast_enabled=requested in {"bf16", "fp16"},
+        use_scaler=resolved == "fp16" and device.type == "cuda",
+        autocast_enabled=resolved in {"bf16", "fp16"},
         device_type=device.type,
+        fallback_reason=reason,
     )
+
+
+@functools.lru_cache(maxsize=4)
+def _cuda_bf16_supported() -> bool:
+    import torch
+
+    try:
+        return bool(torch.cuda.is_bf16_supported())
+    except Exception:
+        return False
 
 
 def autocast_context(plan: PrecisionPlan, device: Any):
@@ -118,19 +131,28 @@ def make_grad_scaler(plan: PrecisionPlan):
         return torch.cuda.amp.GradScaler()
 
 
+_FUSED_ADAMW_CACHE: dict[tuple[str, int | None], bool] = {}
+
+
 def supports_fused_adamw(device: Any) -> bool:
     import torch
 
     device = torch.device(device)
     if device.type != "cuda":
         return False
+    key = (device.type, device.index)
+    cached = _FUSED_ADAMW_CACHE.get(key)
+    if cached is not None:
+        return cached
     try:
         # A zero-step optimizer construction is the most reliable capability
-        # check across CUDA/PyTorch combinations.
+        # check across CUDA/PyTorch combinations; cache it per device.
         torch.optim.AdamW([torch.nn.Parameter(torch.zeros(1, device=device))], fused=True)
-        return True
+        result = True
     except (TypeError, RuntimeError, ValueError):
-        return False
+        result = False
+    _FUSED_ADAMW_CACHE[key] = result
+    return result
 
 
 def parameter_count(model: Any) -> int:

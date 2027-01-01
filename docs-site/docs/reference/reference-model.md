@@ -12,22 +12,15 @@ The bundled model is a compact decoder-only language model. It demonstrates the 
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
+  accTitle: Reference transformer data flow
+  accDescr: Input token ids pass through token embedding, n_layer transformer blocks, final RMSNorm, and the LM head to produce logits and optional causal loss. The input embedding and LM head share weights when tying is enabled.
   I["input_ids"] --> W["Token embedding"]
-  W --> X["Transformer block × n_layer"]
+  W --> X["Transformer block x n_layer"]
   X --> F["Final RMSNorm"]
   F --> H["LM head"]
   H --> O["Logits and optional causal loss"]
   W -. "tied when enabled" .-> H
-
-  subgraph B["Transformer block"]
-    R0["Residual x"] --> N1["RMSNorm"]
-    N1 --> A["RoPE + grouped-query SDPA"]
-    A --> R1["Residual attention"]
-    R1 --> N2["RMSNorm"]
-    N2 --> M["SwiGLU"]
-    M --> R2["Residual MLP output"]
-  end
 ```
 
 ## `GPTConfig`
@@ -168,16 +161,13 @@ model(
 - `input_ids` must be `(batch, sequence)`.
 - Sequence length cannot exceed `block_size`.
 - Labels must be same length or one shorter.
-- Same-length labels are shifted to `labels[:, 1:]`.
-- Logits are truncated to `[:, :-1]`.
+- Same-length labels are already aligned with the full logits (one next-token label per input position).
+- For `(batch, T-1)` labels, logits are truncated to `[:, :-1]`.
 - `-100` labels are ignored.
-- Empty/all-ignored labels produce a differentiable zero.
+- All-ignored labels produce a differentiable zero.
 
-:::warning Current causal alignment
-
-The built-in synthetic/text datasets return one next-token label per input position. Speedtronic 2.0 consumes that already-shifted contract without shifting the labels a second time. Custom models should follow the same convention.
-
-:::
+The built-in synthetic/text datasets use this next-token contract, so do not
+shift same-length labels again in a custom model.
 
 ## Compatibility aliases
 

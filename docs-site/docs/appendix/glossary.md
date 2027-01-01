@@ -25,7 +25,7 @@ Automatic mixed precision. Speedtronic uses autocast for BF16/FP16 and a CUDA `G
 
 ## Baseline
 
-In DumbDiLoCo, the model state captured at the last successful delta upload or global installation. The next boundary delta is baseline minus current.
+In DumbDiLoCo, the model state captured at the last installed global (or initial local model), not at upload success. The next boundary delta is baseline minus current.
 
 ## BF16
 
@@ -41,15 +41,15 @@ Next-token cross-entropy computed from logits and shifted labels, usually ignori
 
 ## Checkpoint
 
-A local pickle-backed state file containing model and training state, optionally including coordinator state.
+A local private atomic state file containing model/optimizer/scheduler/scaler state, counters, persisted data progress, RNG, scrubbed config, and optional coordinator state. Loads with `weights_only=True`; checkpoints are not arbitrary pickle programs.
 
 ## Compile fallback
 
 Speedtronic's behavior of disabling `torch.compile` and rerunning a failed compiled forward eagerly.
 
-## DataLoader position
+## Data position
 
-The current epoch, sampler, batch, and worker iterator state. Speedtronic 2.0.0 does not checkpoint this state.
+Cumulative microbatch progress persisted in checkpoints. Resume rewinds the seeded DataLoader generator and skips consumed microbatches; custom stateful IterableDataset/worker internals still need their own deterministic replay.
 
 ## Distributed
 
@@ -61,7 +61,7 @@ See **Outer step**.
 
 ## DumbDiLoCo
 
-Speedtronic's Hub-transport, DiLoCo-style protocol: local steps, pseudo-gradient upload, mean aggregation, Nesterov outer update, and global-weight polling.
+Speedtronic's pluggable-transport, DiLoCo-style protocol: local steps, pseudo-gradient upload, mean aggregation over latest valid per-node round deltas, Nesterov outer update, immutable versioned global publication, and global-weight polling.
 
 ## FP16
 
@@ -77,7 +77,7 @@ Grouped-query attention. The reference model projects fewer K/V heads than query
 
 ## Global model
 
-The complete model `state_dict` published by the master at `global/latest.safetensors`.
+The complete model `state_dict` published by the master at immutable `global/step_<outer_step>.safetensors` paths; metadata points to the active version (legacy `latest` paths remain readable).
 
 ## Global step
 
@@ -91,9 +91,9 @@ See **Accumulation**.
 
 Activation-memory optimization that recomputes selected forward work during backward. The model opts in through `set_gradient_checkpointing(enabled)`.
 
-## Hub
+## Hub / Transport
 
-The Hugging Face Hub. Speedtronic uses a model repository as mutable file transport for global state and deltas.
+Hugging Face Hub is the default repository transport; `filesystem`, optional `s3`, and injected custom `SyncTransport` implementations expose the same file-based global/delta protocol.
 
 ## Inner boundary
 

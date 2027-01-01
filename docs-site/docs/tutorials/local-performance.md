@@ -7,7 +7,7 @@ description: Tune accumulation, precision, workers, fused AdamW, compilation, gr
 
 # Local performance
 
-This page describes mechanisms implemented in Speedtronic 2.0.0 and their trade-offs. Repository tests are CPU-focused and do not validate every hardware path.
+This page describes mechanisms implemented in Speedtronic 3.0.0 and their trade-offs. Repository tests are CPU-focused and do not validate every hardware path.
 
 ## Gradient accumulation
 
@@ -51,8 +51,11 @@ data:
 - Workers run in separate processes and can overlap data preparation.
 - Persistent workers remain alive between loader epochs.
 - Pinning accelerates CPU-to-CUDA transfers.
-- Iterable datasets cannot be shuffled by a sampler.
-- The bundled text stream duplicates full-file work across workers.
+- Iterable datasets cannot be shuffled by a sampler (a warning is emitted).
+- Text workers shard byte ranges and tokenize only their slice; pre-tokenized
+  memmap datasets avoid tokenization entirely.
+- Synthetic datasets cache small/medium token blocks once.
+- Worker base seeds come from a deterministic seeded DataLoader generator.
 
 Benchmark worker changes rather than assuming monotonic speedup.
 
@@ -63,7 +66,7 @@ optimizer:
   fused: null
 ```
 
-Speedtronic probes fused AdamW on CUDA and falls back if construction fails. The model is built on CPU before being moved, so the current probe and actual construction can disagree about device placement.
+Speedtronic moves the model to the resolved device before constructing the optimizer, so the fused-AdamW capability probe and actual parameters share a device. Construction failures still fall back to ordinary AdamW.
 
 ## `torch.compile`
 
@@ -107,7 +110,11 @@ Trade-off:
 
 The reference model uses `torch.nn.functional.scaled_dot_product_attention`, allowing PyTorch to choose flash, memory-efficient, or math kernels without a separate attention package.
 
-Supplying `attention_mask` creates a dense `(B, 1, T, T)` floating mask. This can reduce kernel efficiency. With no mask, the model uses `is_causal=True`.
+The model builds one shared attention mask per forward pass when padding requires
+it and passes that prepared mask to every layer. With no padding/mask, it uses
+`is_causal=True` directly. A dense `(B, 1, T, T)` additive mask can still be
+slower than the no-mask fast path; prefer fixed-length/unpadded blocks where
+possible.
 
 ## Scheduler and measured LR
 
@@ -115,15 +122,17 @@ The optimizer updates, then the scheduler advances, then metrics read the curren
 
 ## Throughput synchronization
 
-Every microbatch executes:
+Loss accumulation stays on device across microbatches; the step loss is
+synchronized once per step for reporting. Optional `optimizer.finite_check` and
+`data.token_weighted_loss` intentionally perform host synchronization (accounting
+for labels/validity counts), so enable them only when needed. Masked token
+counting and metric memory queries can also synchronize the current accelerator.
 
-```python
-float(loss.detach().float().cpu())
-```
-
-On CUDA, this synchronizes the device on each microbatch. Token counting with an attention mask also performs `.sum().item()`. These operations can reduce throughput in a speed-focused engine.
-
-Metric memory queries can synchronize as well.
+`TrainResult` reports separate forward, backward+optimizer, coordinator sync, and
+checkpoint timing totals. `speedtronic bench` collects these timings, peak
+memory, sync events, fallbacks, and throughput across paired seeds; pass
+`--peak-tflops` to estimate MFU. Every completed runtime run also writes
+`run_manifest.json` and an offline `report.html`.
 
 ## Fused outer operations
 
@@ -146,12 +155,17 @@ but benchmark convergence as well as throughput.
 3. Benchmark workers and prefetch.
 4. Enable a supported precision mode.
 5. Verify numerical behavior.
-6. Benchmark fused AdamW on CUDA.
+6. Benchmark fused AdamW on CUDA with `speedtronic bench`.
 7. Add gradient checkpointing only when memory pressure requires it.
-8. Add `torch.compile` last and verify eager fallback behavior.
+8. Add `torch.compile` last and verify eager fallback behavior; benchmark
+   `compile_newton_schulz` separately if using Muon.
 
 ## Measurement cautions
 
-Speedtronic logs cumulative counters but computes rates from the start of the current `fit()` invocation. It measures wall time including synchronous Hub work and CPU loss transfer, but does not separate forward, backward, optimizer, checkpoint, or logging costs.
+Speedtronic logs cumulative counters but computes rates from the start of the
+current `fit()` invocation. `TrainResult` exposes forward, backward+optimizer,
+coordinator synchronization, and checkpoint timing totals; `bench` reports them
+per run. Logging/file I/O still contributes to elapsed wall time and is not
+isolated as a separate phase.
 
 Related: [Precision](../reference/precision), [Data](../reference/data), and [Architecture](../reference/architecture).

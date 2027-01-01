@@ -11,12 +11,12 @@ description: How this site covers every Speedtronic source file, symbol, test, c
 
 This documentation project inventories:
 
-- all implementation modules under `src/speedtronic` (v1 plus v2);
+- all implementation modules under `src/speedtronic` (core, distributed, and tooling);
 - every top-level class and function;
 - every direct class method;
 - module constants and compatibility aliases;
-- all v1 and v2 test functions in the repository;
-- both shipped YAML configurations;
+- all test functions in the repository (CPU, distributed fakes, CLI/tools, skill, CUDA-marked);
+- all three shipped YAML configurations;
 - both shipped examples;
 - package metadata, source manifest, license, and ignore rules through the operational pages.
 
@@ -48,17 +48,26 @@ The source inventory generator uses `ast.parse`; it does not import Speedtronic,
 | `registry.py` | Model factory registry | [Extensions](./extensions) |
 | `precision.py` | Device and precision capability | [Precision](./precision) |
 | `checkpoint.py` | Atomic persistence and RNG | [Checkpoints](./checkpointing) |
-| `profiling.py` | Metrics and callbacks | [Observability](./observability) |
-| `hooks.py` | Event wrapper | [Observability](./observability) |
-| `integrations.py` | W&B and TensorBoard adapters | [Observability](./observability) |
+| `profiling.py` | MetricLogger, tee/file/JSONL, hook lifecycle | [Observability](./observability) |
+| `hooks.py` | Shared hook dispatch/close helpers | [Observability](./observability) |
+| `integrations.py` | CSV, W&B, TensorBoard, MLflow adapters | [Observability](./observability) |
 | `module_utils.py` | Gradient-checkpointing helper | [Extensions](./extensions) |
+| `plan.py` | Dry-run `plan`/`doctor` preflight | [CLI](./cli) |
+| `bench.py` | Paired A/B benchmark harness | [CLI](./cli) |
+| `report.py` | Offline manifest and HTML report | [Observability](./observability) |
+| `schema.py` | JSON Schema generation | [CLI](./cli) |
+| `skill_bundle.py` | Bundled Agent Skill installer | [Agent Skill](../operations/agent-skill) |
+| `_io.py` | Private atomic filesystem helpers | [Checkpoints](./checkpointing) |
+| `_version.py` | Canonical package version | [Packaging](../operations/packaging) |
 | `cli.py` | Argument parser and command dispatch | [CLI](./cli) |
+| `py.typed` | Typing marker for downstream checkers | [Packaging](../operations/packaging) |
 | `distributed/__init__.py` | Distributed re-exports | [DumbDiLoCo overview](../distributed/overview) |
 | `distributed/diloco.py` | Master/worker coordinator | [Coordinator](../distributed/coordinator) |
-| `distributed/hub.py` | Hub file transport and retries | [Hub Transport](../distributed/hub-transport) |
+| `distributed/hub.py` | Hugging Face Hub transport, metadata, retries | [Transports](../distributed/hub-transport) |
+| `distributed/transport.py` | SyncTransport protocol, filesystem/S3/custom backends | [Transports](../distributed/hub-transport) |
 | `distributed/outer.py` | Outer optimizer and master loop | [Outer Loop](../distributed/outer-loop) |
 | `distributed/tensors.py` | Safetensors and delta wire format | [Tensor Format](../distributed/tensor-format) |
-| `optimizers.py` | Hybrid Muon, Muon+, cautious wrapper, routing | [v2 Optimizers](../v2/optimizers) |
+| `optimizers.py` | Hybrid Muon, Muon+, native cautious updates, batched NS | [v2 Optimizers](../v2/optimizers) |
 | `shapes.py` | Startup shape profiles and warnings | [Shape Validation](../v2/shape-validation) |
 | `scheduling.py` | CUDA stage streams and OOO fallback | [OOO Backprop](../v2/scheduling) |
 
@@ -75,7 +84,8 @@ The source inventory generator uses `ast.parse`; it does not import Speedtronic,
 | `configs/v2_smoke.yaml` | [Shipped Configs](../examples/shipped-configs) |
 | `configs/diloco.yaml` | [Shipped Configs](../examples/shipped-configs) |
 | `CHANGELOG.md` | Release and deferred-decision record |
-| `.github/workflows/ci.yml` | Python, documentation, and distribution gates |
+| `.github/workflows/ci.yml` | Python/platform matrix, coverage/mypy, docs/PDF/llms/skill gates, distribution checks |
+| `src/speedtronic/templates/*.yaml` | Bundled starter configs used by `speedtronic init` |
 | `examples/train_reference.py` | [Shipped Examples](../examples/shipped-examples) |
 | `examples/diloco_master.yaml` | [Shipped Examples](../examples/shipped-examples) |
 

@@ -1,33 +1,30 @@
+# Distributed
+
 ## DumbDiLoCo Overview
 
-_Hub-backed asynchronous distributed training concepts, topology, trust model, and lifecycle._
-DumbDiLoCo is Speedtronic's optional asynchronous distributed mode. Nodes train locally, upload pseudo-gradient deltas to a Hugging Face model repository, and periodically install newer global weights. A master aggregates deltas and publishes a new global model.
+_Pluggable-transport asynchronous distributed training concepts, topology, roles, protocol versioning, trust model, and lifecycle._
+DumbDiLoCo is Speedtronic's optional asynchronous distributed mode. Nodes train
+locally, upload pseudo-gradient deltas to a shared repository transport, and
+periodically install newer global weights. A master aggregates deltas and
+publishes a new immutable global version.
 
-It does not use `torch.distributed`, NCCL, collectives, a parameter server, a shared clock, or straggler barriers.
+It does not use `torch.distributed`, NCCL, collectives, a parameter server, a
+shared clock, or straggler barriers.
 
 ### Topology
 
 ```mermaid
 sequenceDiagram
-  autonumber
-  participant T as Trainer
-  participant N as Local inner loop
-  participant H as HF model repository
-  participant O as Master outer thread
-
-  T->>N: after each local AdamW step
-  N->>N: At boundary compute baseline minus current
-  N->>H: Upload node delta safetensors
-  O->>H: List and download candidates
-  loop Validate each candidate
-    O->>O: Check identity, keys, and shapes
-  end
-  O->>O: Mean deltas and Nesterov update
-  O->>H: Upload global weights
-  O->>H: Publish global metadata
-  N->>H: Poll for newer outer step
-  H-->>N: Global metadata and weights
-  N->>N: Install state and reset baseline
+  accTitle: DumbDiLoCo boundary synchronization
+  accDescr: At a local boundary the worker uploads a pseudo-gradient measured against its installed global baseline. The master lists and validates deltas, averages one round, publishes immutable global weights and metadata, and the worker later installs the newer global and resets its baseline.
+  participant W as Worker inner loop
+  participant H as Transport
+  participant M as Master outer loop
+  W->>H: Upload delta from installed baseline
+  M->>H: List, validate, and average round deltas
+  M->>H: Publish immutable global weights + metadata
+  H-->>W: Newer global metadata and weights
+  W->>W: Install weights and reset baseline
 ```
 
 ### Roles
@@ -38,20 +35,36 @@ sequenceDiagram
 | `worker` | Yes | Yes | No | No |
 | `single` | N/A when disabled | No | No | No |
 
-A master is also a local worker.
+A master is also a local worker. Enabled runs require an explicit `master` or
+`worker` role and an explicit path-safe `node_id`; there is no username fallback
+or master-by-default inference.
+
+### Transports
+
+`distributed.transport` selects the shared repository implementation:
+
+| Transport | `repo_id` | Notes |
+|---|---|---|
+| `huggingface` (default) | `org/repo` | Private model repo verified at startup; token via config or SDK env auth |
+| `filesystem` | shared directory path | Useful for local clusters/shared mounts; permissions managed externally |
+| `s3` | `bucket/prefix` | Requires `speedtronic[s3]` (boto3); optional `s3_region`, `s3_endpoint_url` |
+| `custom` | arbitrary key | Requires injecting `hub=<SyncTransport>` into `DumbDiLoCoCoordinator` |
+
+All transports implement `SyncTransport` (`create_repo`, metadata/delta
+send/receive, JSON read/write, listing/download). Cache paths are repo-scoped
+and created owner-only.
 
 ### Terminology
 
 | Term | Meaning |
 |---|---|
-| Local step | One completed local AdamW update after accumulation |
-| Inner step | Another name for a local optimizer update |
+| Local step | One completed local optimizer update after accumulation |
 | Inner boundary | `local_step % inner_steps == 0` |
-| Baseline | State at the last successful upload or global installation |
+| Baseline | State at the last installed global (or initial model) |
 | Pseudo-gradient | `float32(baseline) - float32(current)` |
 | Outer round | One successful master aggregation/publication |
 | Outer step | Integer version in `global/step_count.json` |
-| Global model | Complete cloned `state_dict` |
+| Global model | Complete cloned `state_dict` at an immutable step path |
 | Node delta | Floating/complex state deltas plus safetensors metadata |
 
 ### Minimal master config
@@ -59,16 +72,17 @@ A master is also a local worker.
 ```yaml
 distributed:
   enabled: true
+  transport: huggingface   # or filesystem / s3 / custom
   mode: dumb_diloco
   role: master
   node_id: master-1
-  collaborators: []
   repo_id: your-org/your-run
   token: null
   inner_steps: 500
   poll_interval: 60
   outer_lr: 0.7
   outer_momentum: 0.9
+  cache_dir: .speedtronic/hub
   state_dir: .speedtronic/diloco
   reset_inner_optimizer: true
   async_delta_upload: true
@@ -82,11 +96,11 @@ Prefer `HF_TOKEN` or another Hugging Face SDK credential mechanism over YAML tok
 ```yaml
 distributed:
   enabled: true
+  transport: huggingface
   mode: dumb_diloco
   role: worker
   node_id: worker-1
   repo_id: your-org/your-run
-  token: null
   inner_steps: 500
   poll_interval: 60
   reset_inner_optimizer: true
@@ -100,37 +114,40 @@ At every optimizer step:
 
 1. Trainer advances the local scheduler.
 2. Coordinator receives the new local step.
-3. On a boundary, compute a cumulative pseudo-gradient.
-4. Upload the delta.
-5. Poll for a newer global version.
-6. Install compatible global state if available.
-7. Return whether the trainer should reset optimizer state.
+3. On a boundary, compute a cumulative pseudo-gradient against the installed
+   baseline and dispatch/upload it before installing any newer global candidate.
+4. Poll for newer global metadata/weights.
+5. Install compatible global state on the training thread when available.
+6. Return whether the trainer should reset optimizer state.
 
-Between boundaries, polling occurs no more than once per `poll_interval`.
+Between boundaries, polling occurs no more than once per `poll_interval`. The
+first async candidate install is deterministic on the next training-thread
+callback; worker threads never mutate the live model.
 
 ### Outer-loop lifecycle
 
 The master outer thread:
 
-1. Lists remote delta paths.
-2. Downloads candidates.
-3. Skips processed identities.
-4. Validates keys and shapes.
-5. Averages all valid deltas with equal weight.
-6. Applies Nesterov momentum SGD.
-7. Publishes full global weights.
-8. Publishes outer-step metadata.
-9. Saves local master state.
-10. Notifies the training thread through a snapshot callback.
+1. Lists remote delta paths and ignores already-processed filenames.
+2. Downloads candidates and skips stale `base_outer_step` values, duplicate
+   identities, corrupt files, key/shape mismatches, and non-finite tensors.
+3. Keeps each node's highest local-step delta for the current base step.
+4. Averages valid deltas equally.
+5. Builds candidate global weights/optimizer on private copies.
+6. Publishes immutable global weights at
+   `global/step_<outer_step:012d>.safetensors`, then updates
+   `global/step_count.json` with `protocol_version: 3` and ledger digests.
+7. Commits local outer state only after publication succeeds and persists it
+   atomically.
+8. Notifies the training thread through a lock-free snapshot callback.
 
-The training thread installs snapshots at normal post-step boundaries; the outer thread never mutates the model during a forward/backward operation.
-
-### Hub repository layout
+### Repository layout
 
 ```text
-<repo_id>/
+<repo>/
 ├── global/
-│   ├── latest.safetensors
+│   ├── step_000000000001.safetensors
+│   ├── step_000000000002.safetensors
 │   └── step_count.json
 └── nodes/
     ├── <node-a>/
@@ -140,301 +157,233 @@ The training thread installs snapshots at normal post-step boundaries; the outer
         └── delta_500.safetensors
 ```
 
-See [Hub Transport](references/distributed.md) and [Tensor Format](references/distributed.md) for exact fields.
+Legacy `global/latest.safetensors` metadata remains readable for protocol
+versions 2/3; new publications use immutable step paths.
+
+See [Coordinator](distributed.md), [Hub Transport](distributed.md),
+[Outer Loop](distributed.md), and [Tensor Format](distributed.md) for details.
 
 ### Asynchrony boundary
 
-Only the master's outer aggregation runs in a background thread. Worker startup, polls, and uploads execute synchronously on the training thread. Hub retries can therefore delay a local loop even though nodes do not wait for stragglers or fixed rounds.
-
-### v2 non-blocking transport
-
-In 2.0, delta dispatch is asynchronous by default. The training thread snapshots state, computes the delta, and enqueues one immutable job; a daemon uploader performs Hub I/O. A second boundary skips and logs while a job is in flight. Global polling uses a separate background lane and installs downloaded state only on the training thread.
-
-Set `async_delta_upload: false` and `async_global_poll: false` for the v1 synchronous behavior. See [Coordinator](references/distributed.md) and [migration](references/v2-overview-and-migration.md).
-
-
-- All valid deltas in one poll receive equal weight.
-- There is no staleness weighting, token weighting, participant weighting, or quorum.
-- Deltas can be based on stale or unrelated global versions.
-- Nodes do not coordinate a common membership snapshot.
-- Non-floating buffers are published globally but excluded from deltas and outer updates.
+The master's outer aggregation runs in a background thread. By default, worker
+delta uploads and global polls also run in separate background lanes; the
+training thread snapshots state, installs completed globals at step callbacks,
+and queues work. Set `async_delta_upload` and `async_global_poll` to `false` for
+synchronous transport. One-slot upload queues skip/log overflow instead of
+blocking. Stop/restart is generation-guarded with bounded joins and refuses to
+overlap live worker threads.
 
 ### Checkpoint interaction
 
-A local trainer checkpoint can include the coordinator baseline and the full master outer state. Worker restart behavior begins from the latest readable global model; exact mid-inner-loop recovery is not implemented.
+A local trainer checkpoint includes coordinator baseline, pending asynchronous
+upload (one bounded job), counters, and full master outer state when present.
+Resume restores the latest installed global baseline and may refresh a newer
+remote global before local work continues.
 
 ### Security model
 
 > **Danger** — Trusted writers only
 >
 >
-> Any account with repository write access can replace global weights, deltas, metadata, or referenced files. There is no cryptographic node identity, signature, checksum binding, Byzantine defense, outlier rejection, or public-participation model.
+> Any account with repository write access can replace global weights, deltas,
+> metadata, or referenced files. There is no cryptographic node identity,
+> signature, checksum binding, Byzantine defense, outlier rejection, or
+> public-participation model.
 >
 
-- Create and verify a private repository.
-- Use a dedicated service account.
-- Grant write access only to trusted workers.
-- Use explicit unique node IDs.
-- Protect local state/cache directories.
+- Create and verify a private repository (the master verifies privacy at startup).
+- Use a dedicated service account and grant write access only to trusted workers.
+- Use explicit unique node IDs; path traversal is rejected.
+- Protect local state/cache directories; Speedtronic uses `0700`/`0600` modes.
 - Never place tokens in version-controlled YAML.
-- Operate one active master for a repository.
+- Operate one active master per repository.
 
 ### Current limitations
 
-- Fixed global weight and metadata paths are separate uploads, not an atomic transaction.
-- Historical deltas are never deleted.
-- The master redownloads all listed candidates to inspect metadata before deduping.
-- The processed-delta ledger is local, not published in Hub metadata.
-- Multiple masters can overwrite each other.
-- Nodes with the same seed can see identical data unless users provide different data/seed.
-- Complex tensors are treated through float32 conversion rather than true complex arithmetic.
-- A stopped coordinator can be started again by a later trainer call; bounded
-  shutdown may leave a daemon Hub request running until it returns.
+- Deltas are full-model pseudo-gradients; optional `distributed.delta_quantization`
+  (`fp16`/`bf16`) reduces upload bandwidth, but sharded streaming subset transfer
+  and bandwidth-adaptive updates are not implemented in 3.0.0.
+- Historical global and delta files are never deleted or compacted automatically.
+- Remote metadata carries a processed-ledger digest/count, but the full ledger
+  remains local in `outer_state.pt`; candidate deltas are downloaded before
+  stale/base-step validation.
+- Multiple masters can overwrite each other; there is no compare-and-swap.
+- Nodes with the same seed can see identical data unless they configure
+  different data/seeds.
+- Complex tensors are treated through float32 conversion rather than true
+  complex arithmetic.
+- A thread that outlives the bounded shutdown timeout remains a daemon resource
+  warning; restart is refused while it is alive.
+- Restored checkpoints include one bounded pending upload; uncommitted inner
+  optimizer steps are not replayed.
 
-Continue with [Coordinator](references/distributed.md), [Hub Transport](references/distributed.md), [Outer Loop](references/distributed.md), and [Tensor Format](references/distributed.md).
+Continue with [Coordinator](distributed.md), [Hub Transport](distributed.md), [Outer Loop](distributed.md), and [Tensor Format](distributed.md).
 
 
 ---
 
 ## DumbDiLoCo Coordinator
 
-_Master/worker startup, baseline lifecycle, polling, uploads, state serialization, and reset signaling._
-### Public API
+_Coordinator roles, explicit node IDs, startup, async upload/poll workers, baseline lifecycle, serialization, checkpoint resume, and failure semantics._
+`DumbDiLoCoCoordinator` (alias `DumbDiLoCo`) implements `SyncCoordinator` for a
+local model. It spreads work across the training thread, optional upload/poll
+workers, and (for masters) the outer loop thread.
 
-```python
-from speedtronic import DumbDiLoCoCoordinator
-# alias: DumbDiLoCo
-```
-
-Constructor:
+### Construction
 
 ```python
 DumbDiLoCoCoordinator(
-    config,
+    config,                    # SpeedtronicConfig, DistributedConfig, or dict
     model,
     *,
-    hub=None,
-    state_dir=None,
+    hub=None,                  # injected SyncTransport / HubClient
+    state_dir=None,            # runtime/state root
+    cache_dir=None,            # runtime/cache root
     logger=None,
 )
 ```
 
-`config` may be:
+- `node_id` is required by `DistributedConfig` when enabled and validated as
+  path-safe (no separators, `.`, or `..`). There is no `USER`/`HF_USERNAME`
+  fallback.
+- `state_root` and optional `cache_dir` are owner-only directories (`0700`);
+  per-node state lives at `<state_root>/<node_id>/`.
+- `build_runtime()` resolves relative `distributed.state_dir` and
+  `distributed.cache_dir` under `run.output_dir`. The cache is repo-scoped.
+- If `hub` is omitted, `build_transport(config, cache_dir=...)` selects Hugging
+  Face Hub, filesystem, S3, or rejects `custom` without an injected transport.
+- Construction captures an initial CPU baseline and initializes counters; worker
+  threads and the outer loop are created in `start()`.
 
-- `DistributedConfig`;
-- a full `SpeedtronicConfig` exposing `.distributed`;
-- a root mapping containing a `distributed` section.
-
-The package-level `SyncResult` dataclass exists with `pushed`, `loaded_global`, and `outer_step`, but the current coordinator does not instantiate or return it.
-
-### Node identity and paths
-
-Identity resolution:
-
-```text
-config.node_id
-→ HF_USERNAME
-→ USER
-→ "local"
-```
-
-Explicit IDs are config-validated. Environment-derived IDs are not revalidated.
-
-State root:
-
-```text
-<state_root>/<node_id>/
-```
-
-`build_runtime()` resolves a relative `state_dir` under `run.output_dir`. The Hub `cache_dir` remains relative to the process working directory.
-
-### Constructor state
-
-The constructor captures an initial CPU baseline, initializes counters, and may create a `HubClient` or use an injected fake/transport.
-
-Properties:
-
-```python
-coordinator.local_step
-coordinator.last_global_step
-coordinator.outer_step
-```
+Read-only properties: `local_step`, `last_global_step`, `outer_step`.
 
 ### `start()`
 
-The first call starts the role-specific lifecycle. `stop()` releases the
-started flag after bounded shutdown, so a later `fit()` can start fresh
-background lanes. If a Hub request outlives the timeout, its daemon thread
-continues until the request returns and emits a shutdown warning.
+`start()` refuses to launch while any previous upload/poll/outer thread is
+alive; restart after a stop is allowed only once all old threads exit. It resets
+generation-owned stop events and starts role-appropriate lifecycle and I/O
+lanes.
 
 #### Master startup
 
-1. Attempt private repository creation with `exist_ok=True`.
-2. Attempt `write` collaborator grants.
-3. Construct `MasterOuterLoop`; this loads local master state.
-4. Read remote global metadata.
-5. Select local state, remote state, or bootstrap.
-6. Start the background outer thread.
-
-Repository and collaborator failures do not stop local training.
+1. Creating/verifying a private repository. Public repositories raise
+   `HubPrivacyError`; permanent setup errors raise `RuntimeError`; transient
+   setup errors log and continue locally.
+2. Best-effort `write` collaborator grants (warnings include repository-settings
+   guidance; missing SDK APIs are handled as errors rather than fabricated).
+3. Construct `MasterOuterLoop` (loads local outer state if present).
+4. Read remote metadata. A failed read refuses to bootstrap (`RuntimeError`), so
+   a transient outage cannot overwrite a newer remote global with step 0.
+5. Select local vs remote global, or bootstrap step 0 when metadata is absent.
+6. Start the outer aggregation thread.
 
 #### Worker startup
 
-1. Read global metadata.
-2. Download/install the referenced global if available.
-3. Establish a new baseline.
-4. Continue locally when metadata is absent or the read fails.
+1. If resuming from prepared state, apply it, then check remote metadata for a
+   newer global; permanent errors fail closed, transient errors warn and continue
+   from local weights.
+2. Otherwise read metadata, download/install a newer global when available, or
+   continue from local weights when absent. Permanent auth/404 errors fail
+   closed; transient read failures warn and retry later at boundaries.
 
 ### Startup state selection
 
-Let `L` be local outer step and `R` remote outer step.
-
 | Condition | Selection |
 |---|---|
-| `L > 0` and remote unavailable or `R <= L` | Local global state wins |
-| `R > L` | Remote model wins; outer state adopts it and resets momentum |
-| `L = 0`, `R = 0` | Remote model is installed into the local model |
+| `L > 0` and remote unavailable or `R <= L` | Local outer state/global |
+| `R > L` | Remote model wins; master adopts it and resets momentum |
+| `L = 0`, `R = 0` | Download/install remote model |
 | No local state and no remote metadata | Bootstrap current model at outer step 0 |
-
-Remote state does not contain processed deltas or Nesterov momentum.
 
 ### Global installation
 
-`_install_state()` filters incoming tensors to keys present locally with identical shapes, then calls:
+`_install_state()` filters incoming tensors to keys present locally with matching
+shapes, loads them with `strict=False`, and atomically updates the baseline and
+baseline generation under the coordinator lock. Missing/extra/shape-mismatched
+entries are tolerated; `global_loaded` is emitted.
 
-```python
-model.load_state_dict(filtered, strict=False)
-```
+### Boundary lifecycle
 
-Missing keys, extra local keys, and shape mismatches are retained/ignored rather than raising. After installation, the complete local model becomes the new baseline.
+`after_optimizer_step(model, step)` checks model identity, records `local_step`,
+and computes `boundary = step % inner_steps == 0`.
 
-### Polling
+On a boundary it:
 
-`after_optimizer_step(model, step)` verifies model identity, records local step, and computes:
+1. Computes/dispatches the pseudo-gradient against the currently installed
+   baseline **before** installing any completed candidate global.
+2. Installs any completed async candidate.
+3. Requests a poll (forced at boundary) for newer globals.
+4. Emits `diloco_status` with role, transport, node, local/global steps,
+   upload_busy, pending step, and last error.
 
-```python
-boundary = step % inner_steps == 0
-```
+Between boundaries it installs completed candidates and requests interval-gated
+polls. Worker/poll paths never mutate the live model directly; installations
+happen on the training thread. Returning true means the trainer may reset inner
+optimizer state (`reset_inner_optimizer`).
 
-At a boundary it uploads and force-polls. At other steps it polls only if `poll_interval` elapsed since the last poll.
+### Polling and baseline semantics
 
-Worker poll:
+- Sync/async polling reads metadata, ignores versions `<= last_global_step`,
+  reuses a cached per-version safetensors file when valid, deletes/redownloads a
+  corrupt cache entry, installs state, and advances `last_global_step` + baseline
+  generation.
+- Baseline advances only when a global is installed, not when an upload
+  succeeds. This keeps `base_outer_step` aligned with the installed global; the
+  master rejects stale bases and duplicate per-node rounds.
+- A synchronous poll uses a monotonic clock; tests can inject fake time/monotonic
+  values.
 
-1. Read metadata.
-2. Ignore versions `<= last_global_step`.
-3. Use a cached per-version safetensors file when valid.
-4. Delete and redownload a corrupt cache entry.
-5. Install state and advance the baseline.
+### Asynchronous I/O lanes
 
-Master poll:
+With `async_delta_upload: true` (default), a boundary computes the delta on the
+training thread and enqueues one immutable `DeltaUploadJob` (step, base step,
+generation, delta, target state) into a one-slot queue. The daemon uploader
+serializes/retries. A second boundary while busy skips and logs
+`delta_upload_skipped`. Failures emit `delta_upload_failed` and update
+`last_error`; success emits `delta_uploaded` and records `last_uploaded_step`.
+Completion clears pending state under the lock.
 
-1. Read the outer loop's local snapshot under its lock.
-2. Install it when newer.
-3. Otherwise use the callback snapshot fallback.
+With `async_global_poll: true` (default), metadata/state fetches run in a daemon
+poll worker and results are installed at the next training-thread callback. Set
+both flags to false for synchronous behavior.
 
-### Delta upload
+### Serialization and resume
 
-At an inner boundary:
+`state_dict()` includes node_id, role, global/uploaded/dispatched/skipped/local
+steps, baseline generation, full baseline, one optional immutable
+`pending_upload` (with delta + target state), legacy pending fields when no new
+job exists, and master `outer` state. It clones tensors to CPU under the lock.
 
-```python
-current = cpu_state_dict(model.state_dict())
-delta = compute_pseudo_gradient(baseline, current)
-hub.upload_delta(... base_outer_step=last_global_step ...)
-```
+`prepare_state(state)` stores checkpointed coordinator state for startup;
+`load_state_dict` can be called directly by tests. Master/worker resume applies
+prepared state before publishing/refreshing.
 
-Only after successful upload does the coordinator:
+### Stop and restart
 
-- set `_last_uploaded_step`;
-- advance the baseline to `current`.
-
-A failed upload leaves the baseline unchanged. The next boundary can therefore recompute a cumulative delta unless a global installation resets the baseline first.
-
-### v2 asynchronous dispatch
-
-With `async_delta_upload: true` (the v2 default), a boundary copies the model
-state, computes the pseudo-gradient, and calls `put_nowait` on a one-slot
-queue. The uploader thread performs serialization and Hub retries. The next
-optimizer step is not held behind that network call. A second boundary while
-the slot is occupied returns without waiting and emits
-`delta_upload_skipped`.
-
-A successful completion advances the baseline to the immutable target
-snapshot only when the baseline generation is unchanged. A failed upload
-leaves the baseline in place, so the next accepted boundary can send a
-cumulative delta. A global installation increments the generation and prevents
-an older in-flight completion from overwriting the new baseline.
-
-`async_global_poll: true` submits metadata/state fetches to a separate worker.
-The uploader/poll workers never mutate the live model; global state is
-installed at the next training-thread callback.
-
-### Optimizer-reset signal
-
-
-The method returns:
-
-```python
-pushed or loaded
-```
-
-The trainer variable is named `weights_replaced`, but a true return can mean either:
-
-- a delta upload succeeded; or
-- newer global state was installed.
-
-When `reset_inner_optimizer=true`, the trainer clears `optimizer.state` after any true result. This can occur mid-inner-loop after a global poll.
-
-### State serialization
-
-`state_dict()` returns:
-
-```text
-node_id
-role
-last_global_step
-last_uploaded_step
-local_step
-baseline
-pending_delta
-pending_delta_step
-outer (master only)
-```
-
-`pending_delta` and `pending_delta_step` are currently never populated by normal upload logic. `last_uploaded_step` is informational and does not suppress repeated uploads.
-
-`load_state_dict()` restores counters, baseline, pending fields, and optional master outer state. It does not enforce that saved role/node ID matches the current process.
-
-### Resume ordering caveat
-
-The trainer:
-
-1. calls `coordinator.start()`, which may install and baseline a fresh global;
-2. then calls `coordinator.load_state_dict()` with deferred checkpoint state.
-
-The checkpointed baseline can overwrite the baseline established by fresh global installation. On a worker resume, that can pair a newer model with an older baseline and produce a large unintended pseudo-gradient. This is a correctness limitation addressed by v2's prepared startup state.
-
-### Stop behavior
-
-`stop()` marks the coordinator stopped and asks the master outer thread to stop. It:
-
-- does not force a partial delta;
-- does not force a final outer sync;
-- joins the thread for up to 10 seconds;
-- does not clear `_started`.
-
-A worker retains its latest local/global state. A master retains its local outer state after successful publication/save.
+`stop()` marks stopped, clears accepting flags, signals worker and outer stop
+events, and joins threads with bounded timeouts (`delta_upload_shutdown_timeout`
+for I/O workers, 10 s for outer). It never forces a partial delta or final sync.
+`_started` is cleared only after no worker/outer thread remains alive; `start()`
+raises/refuses overlapping generations while a stuck thread is alive. Outer
+`is_alive` is a boolean property used consistently during stop checks.
 
 ### Failure semantics
 
 | Failure | Behavior |
 |---|---|
-| Initial repository/create/grant | Warning; local loop continues |
-| Initial worker Hub read | Warning; local weights remain |
-| Poll failure | Warning; model unchanged |
-| Key/shape mismatch in delta | Error log; no upload |
-| Upload failure | Warning; baseline not advanced |
-| Corrupt local global cache | Delete and redownload |
+| Master public repository verification | `HubPrivacyError`; startup aborts before publishing |
+| Master permanent repository setup | `RuntimeError`; aborts startup |
+| Master metadata read failure | `RuntimeError`; refuses to bootstrap |
+| Worker permanent resume/init Hub error | `RuntimeError`; aborts |
+| Initial repository/grant transient error | Warning; local loop continues |
+| Initial worker transient read | Warning; local weights remain |
+| Poll failure | Warning/event; model unchanged, `last_error` updated |
+| Key/shape/non-finite mismatch in delta | Master skips/logs that candidate; no outer update |
+| Stale `base_outer_step` / duplicate round | Skipped/logged; no outer update |
+| Upload failure | Warning/event; baseline unchanged for cumulative retry |
+| Corrupt local global cache | Deleted and redownloaded |
 | Wrong model passed to callback | `ValueError` stops training |
+| Restart with live old worker | `RuntimeError`; no duplicate workers/uploads |
 
 ### Direct construction
 
@@ -452,33 +401,43 @@ coordinator = DumbDiLoCoCoordinator(config, model)
 coordinator.start()
 ```
 
-A real Hub token is resolved by the Hugging Face SDK; Speedtronic itself passes the configured token and does not define a separate token environment lookup.
-
-Related: [Overview](references/distributed.md), [Outer Loop](references/distributed.md), and [Security](references/operations.md).
+Hugging Face token resolution uses the configured token or SDK environment
+authentication. See [Overview](distributed.md), [Outer Loop](distributed.md), and
+[Security](security-and-limitations.md).
 
 
 ---
 
-## Hub Transport
+## Hub and Pluggable Transports
 
-_HubClient API, retries, caching, repository operations, global publication, and delta upload format._
-### Public API
+_SyncTransport interface, Hugging Face HubClient, filesystem/S3 transports, retries, caching, immutable global publication, and delta format._
+### Shared contract
+
+`distributed/transport.py` defines `SyncTransport` and the shared
+`RepositoryTransport` base used by Hugging Face, filesystem, and S3 backends.
+`build_transport(config, cache_dir=None)` selects the configured backend, and a
+custom object implementing the protocol can be injected as
+`DumbDiLoCoCoordinator(..., hub=custom_transport)`.
+
+Core operations:
+
+- `create_repo(private=True)`
+- `list_files()` / `file_exists(path)`
+- `upload(local_path, remote_path)` / `download(remote_path, local_path=None)`
+- `read_json(path, default=None)` / `write_json(path, value)`
+- `global_metadata()`, `publish_global(state, *, outer_step, ...)`
+- `download_global(local_path, metadata=None)`
+- `upload_delta(state, *, node_id, local_step, base_outer_step, ...)` and `delta_paths()`
+- `add_collaborator(username, permission="write")` (optional; raises `HubError` when unsupported)
+
+Errors use `HubError(RuntimeError)`, `HubUnavailable(HubError)` (with
+`permanent: bool`), and `HubPrivacyError`.
+
+### `HubClient` (Hugging Face, default)
 
 ```python
 from speedtronic import HubClient
-# distributed alias: HubTransport
-```
 
-Errors:
-
-```python
-HubError(RuntimeError)
-HubUnavailable(HubError)
-```
-
-### Constructor
-
-```python
 HubClient(
     repo_id,
     *,
@@ -492,93 +451,43 @@ HubClient(
 )
 ```
 
-`repo_id` is required. The client always treats it as a Hugging Face **model** repository. `api` and `sleeper` are injection points for tests.
+`repo_id` must be a Hugging Face model repository. `api` and `sleeper` are
+injection points. The `api` property lazily constructs
+`HuggingFace Hub HfApi(token=token)`; missing SDK raises `HubUnavailable`.
 
-The `api` property lazily constructs `huggingface_hub.HfApi(token=token)`. If the SDK is missing, operations raise `HubUnavailable`.
+#### Retry classification
 
-### Retry behavior
+`_retry` retries transient failures with exponential backoff (`retry_initial`,
+doubling, capped at `retry_max`) and stops immediately on permanent errors
+(HTTP 400/401/403/404/422 and Hub not-found/gated/auth exception classes).
+`HubUnavailable.permanent` records the classification. There is no jitter or
+explicit per-request timeout.
 
-Every network/repository operation is wrapped by `_retry`:
+#### Repository privacy and collaborators
 
-```text
-attempt immediately
-→ wait retry_initial
-→ double delay after each failure
-→ cap at retry_max
-→ raise HubUnavailable after retry_attempts
-```
+`create_repo(private=True)` calls `create_repo(..., exist_ok=True)` and then
+queries `repo_info` to verify `private is True`; a public/pre-existing public repo
+raises `HubPrivacyError` and fails closed. `add_collaborator()` forwards to the
+SDK when present; if the installed SDK lacks that API it raises `HubError` rather
+than claiming success. The master logs collaborator-grant failures and continues
+local startup, instructing users to grant access in repository settings.
 
-With defaults, sleeps are 1, 2, 4, 8, and 16 seconds before the sixth final attempt.
+#### Files and JSON
 
-The wrapper catches every `Exception`, including permanent authentication, malformed request, and programming errors. There is no jitter, retry classification, or explicit request timeout.
+- `file_exists()` prefers `HfApi.file_exists`, falling back to listing.
+- `upload()` validates local existence and uses `upload_file` with compatibility
+  handling.
+- `download()` streams via a private temp directory under the repo-scoped cache
+  and atomically copies the result with `0600` permissions.
+- `read_json()` checks existence before downloading into
+  `<cache_dir>/json/<remote_path>`.
+- `write_json()` atomically writes `<cache_dir>/outgoing/<remote_path>`, uploads
+  it, then updates the cached copy.
+- Remote paths reject empty/absolute paths, `.`/`..`, backslashes, NULs, and
+  Windows drive prefixes. Cache destinations are resolved and confined to the
+  repo cache directory.
 
-### Repository methods
-
-#### `create_repo(private=True)`
-
-Calls:
-
-```python
-api.create_repo(
-    repo_id,
-    repo_type="model",
-    private=private,
-    exist_ok=True,
-)
-```
-
-`exist_ok=True` does not verify that an existing repository is private.
-
-#### `add_collaborator(username, permission="write")`
-
-Valid permissions:
-
-```text
-read
-write
-admin
-```
-
-Attempts the newer keyword API, then a positional compatibility form. Missing SDK support raises `HubError`.
-
-#### `list_files()`
-
-Returns sorted repository filenames.
-
-#### `file_exists(remote_path)`
-
-Builds a set from `list_files()` and checks membership. This is a full repository listing, not a direct existence API.
-
-#### `upload(local_path, remote_path)`
-
-Verifies local existence and calls `api.upload_file` with compatibility handling.
-
-#### `download(remote_path, local_path=None)`
-
-1. Creates a temporary directory under `cache_dir`.
-2. Uses an API download method when available, then the top-level SDK helper.
-3. Copies the downloaded file to the destination.
-4. Removes the temporary directory in `finally`.
-
-The final copy is not atomic.
-
-### JSON methods
-
-#### `read_json(remote_path, default=None)`
-
-Checks `file_exists`, downloads to `cache_dir/json/<remote_path>`, then parses JSON.
-
-#### `write_json(remote_path, value)`
-
-1. Writes pretty, sorted JSON under `cache_dir/outgoing`.
-2. Uses one deterministic `.tmp` path.
-3. Replaces the local staging file.
-4. Uploads it.
-5. Copies the local result into the read cache.
-
-The deterministic temporary filename is not process-safe.
-
-### Global metadata
+#### Global metadata and publication
 
 ```python
 @dataclass(frozen=True)
@@ -586,80 +495,40 @@ class GlobalMetadata:
     outer_step: int
     updated_at: str
     model_file: str = "global/latest.safetensors"
+    protocol_version: int = 3
 ```
 
-`from_dict()` accepts legacy `step`, missing metadata defaults, and coerces values to int/str. `updated_at` is informational; synchronization decisions use `outer_step`.
+`from_dict()` accepts legacy `step` and missing metadata fields, defaults
+`protocol_version` to 2 when absent, and rejects protocol versions outside
+`{2, 3}`. `to_dict()` emits `outer_step`, `updated_at`, `model_file`, and
+`protocol_version`.
 
-#### `global_metadata()`
+`global_metadata()` reads `global/step_count.json`. On `HubUnavailable` it may
+use cached JSON if present; a successful lookup that finds no metadata returns
+`None` and never falls back to stale local cache.
 
-Attempts to read `global/step_count.json`. On `HubUnavailable`, it can fall back to cached JSON. It can also return cached metadata when the remote path is absent.
+`publish_global(state, *, outer_step, work_dir=None, updated_at=None,
+metadata_extra=None)`:
 
-Malformed cached JSON is not converted into `HubUnavailable`.
+1. Saves the full state to an owner-only work file.
+2. Uploads immutable `global/step_<outer_step:012d>.safetensors`.
+3. Builds metadata (including protocol version 3).
+4. Writes/uploads `global/step_count.json` atomically.
+5. Returns metadata. A metadata failure leaves weights uploaded for retry.
 
-### Global publication
+`metadata_extra` values are stringified and merged into `step_count.json` (for
+example `algorithm`, `optimizer`, `processed_delta_count`, `ledger_sha256`).
 
-```python
-publish_global(
-    state,
-    *,
-    outer_step,
-    work_dir=None,
-    updated_at=None,
-    metadata_extra=None,
-) -> GlobalMetadata
-```
+`download_global(local_path, metadata=None)` validates `model_file` against the
+allow-list `global/(latest|step_<digits>).safetensors` before downloading.
 
-Publication sequence:
-
-1. Save full state as local `latest.safetensors`.
-2. Upload/overwrite `global/latest.safetensors`.
-3. Construct metadata.
-4. Write/upload `global/step_count.json`.
-5. Return metadata.
-
-Example:
-
-```json
-{
-  "algorithm": "dumb_diloco",
-  "model_file": "global/latest.safetensors",
-  "optimizer": "nesterov_sgd",
-  "outer_step": 7,
-  "updated_at": "2026-01-01T12:00:00+00:00"
-}
-```
-
-> **Caution** — Non-atomic fixed paths
->
->
-> The model and metadata are separate overwrites of fixed paths. A reader can observe old metadata with a newly uploaded model. A metadata failure can leave new weights advertised under the old outer step.
->
-
-#### `download_global(local_path, metadata=None)`
-
-Uses `metadata.model_file` without an allow-list. Repository write access can redirect workers to another repo file.
-
-### Delta publication
-
-```python
-upload_delta(
-    state,
-    *,
-    node_id,
-    local_step,
-    base_outer_step,
-    work_dir=None,
-    metadata=None,
-) -> str
-```
-
-Remote path:
+#### Delta publication
 
 ```text
 nodes/<node_id>/delta_<local_step>.safetensors
 ```
 
-Safetensors metadata values are strings:
+Safetensors header metadata is a string dictionary:
 
 ```json
 {
@@ -670,116 +539,85 @@ Safetensors metadata values are strings:
 }
 ```
 
-The outer loop derives node/local step from the path and reads `base_outer_step` from the header.
+The outer loop derives node/local step from the path and `base_outer_step` from
+metadata, rejecting stale/mismatched bases and duplicate identities.
 
-### `delta_paths()`
+### `FilesystemTransport`
 
-Returns all repository paths that start with `nodes/` and end in `.safetensors`. Parsing applies stricter path rules later.
+`transport: filesystem` treats `repo_id` as a shared directory (resolved
+absolute). Uploads/downloads use owner-only atomic copies, remote paths are
+confined within the repository root, and `create_repo` ensures the root exists.
+The master still publishes the same immutable global and delta layouts.
 
-### Local cache layout
+### `S3Transport`
+
+`transport: s3` uses `repo_id` formatted as `bucket` or `bucket/prefix` and
+requires `boto3` (`speedtronic[s3]`). Optional config fields `s3_region` and
+`s3_endpoint_url` are passed to the boto3 S3 client. `client=` can be injected in
+Python for tests. Object keys are `<prefix>/<remote_path>`; 404/NoSuchKey maps
+to missing files; failures surface as `HubUnavailable`; downloads are written
+with `0600` permissions. Repository privacy is an external bucket policy concern.
+
+### Custom transport
+
+```python
+coordinator = DumbDiLoCoCoordinator(config, model, hub=my_transport)
+```
+
+Custom objects need only implement the `SyncTransport` methods used by the
+coordinator/outer loop. `distributed.transport: custom` without an injected hub
+raises a clear error.
+
+### Cache layout
+
+Cache directories are scoped per repository hash and created owner-only:
 
 ```text
-<cache_dir>/
+<cache_dir>/<repo-slug>-<hash>/
 ├── downloads/<remote_path>
 ├── json/global/step_count.json
 ├── outgoing/global/step_count.json
-└── speedtronic-download-<random>/   # temporary
+└── speedtronic-download-<random>/
 ```
 
-The cache is not node-scoped and is not automatically rooted under run output.
-
-### Failure behavior
-
-All `_retry` failures become `HubUnavailable`. Higher coordinator layers usually catch and log those errors, allowing local training to continue. Because permanent errors are retried, an invalid token or repository name can consume the full backoff schedule on every operation.
+`build_runtime()` resolves a relative `distributed.cache_dir` under
+`run.output_dir`. Direct coordinator construction uses the passed path/cwd.
 
 ### Security recommendations
 
-- Use the SDK environment credential flow.
-- Verify repository visibility after creation.
-- Use one token with the minimum required scope.
-- Restrict writer accounts.
-- Do not treat `model_file` metadata as trusted input from an adversarial writer.
-- Protect cache files from other local users.
-- Monitor unexpected remote paths and updates.
+- Prefer SDK environment credentials; avoid storing tokens in YAML.
+- Use one least-privilege token and restrict writer accounts.
+- Rely on privacy verification for Hub repositories; configure bucket/directory
+  permissions for S3/filesystem transports.
+- Treat repository writers as trusted; metadata still has no signatures.
+- Inspect unexpected repository paths and keep local cache/state private.
 
-Related: [Overview](references/distributed.md), [Outer Loop](references/distributed.md), and [Security](references/operations.md).
+Related: [Overview](distributed.md), [Outer Loop](distributed.md), and [Security](security-and-limitations.md).
 
 
 ---
 
-## Outer Optimizer and Master Loop
+## Master Outer Loop
 
-_Nesterov outer SGD, delta discovery, validation, aggregation, rollback, persistence, snapshots, and background polling._
+_Nesterov outer SGD, delta discovery and validation, publish-before-commit state transitions, persistence, snapshots, and background polling._
 ### `NesterovOuterOptimizer`
 
-```python
-NesterovOuterOptimizer(
-    state,
-    lr,
-    momentum=0.9,
-)
-```
+Implements Nesterov momentum SGD over a global floating-point state:
 
-Maintains CPU FP32 momentum buffers for floating/complex state keys.
+1. `momentum = momentum * momentum + gradient`
+2. `nesterov_direction = gradient + momentum * momentum`
+3. `state = state - lr * nesterov_direction`
 
-#### `step(state, delta)`
-
-For every delta key:
-
-1. Require the key to exist in global state.
-2. Require matching shape.
-3. Skip non-floating/non-complex state.
-4. Convert gradient to CPU FP32.
-5. Update momentum:
-
-```text
-buffer = momentum * buffer + gradient
-```
-
-6. Compute:
-
-```text
-effective = gradient + momentum * buffer
-```
-
-7. Update in the global state's native dtype:
-
-```text
-state -= lr * effective
-```
-
-This matches PyTorch's Nesterov SGD formulation used by the repository test.
-
-#### `state_dict()`
-
-Returns cloned CPU momentum tensors only. Learning rate and momentum coefficient are not stored.
-
-#### `load_state_dict(state)`
-
-Replaces momentum buffers with cloned CPU FP32 tensors.
-
-### `OuterState`
-
-A dataclass exists:
-
-```python
-OuterState(
-    global_state,
-    outer_step=0,
-    processed_deltas=set(),
-    momentum={},
-    last_error=None,
-)
-```
-
-The current `MasterOuterLoop` stores equivalent fields directly and does not use this dataclass.
+`state_dict()` returns cloned CPU momentum tensors; learning rate and momentum
+coefficient are not stored in optimizer state. `load_state_dict()` replaces
+momentum buffers with cloned CPU FP32 tensors.
 
 ### `MasterOuterLoop`
 
 ```python
 MasterOuterLoop(
     hub,
-    state,
+    initial_state,
     *,
     node_state_dir,
     outer_lr=0.7,
@@ -790,304 +628,169 @@ MasterOuterLoop(
 )
 ```
 
-Immediately clones the initial full state to CPU. Loading `outer_state.pt` replaces only matching same-shape tensors.
+Construction clones the initial state to CPU, loads local `outer_state.pt` (and
+diagnostic metadata) when present, keeping only valid matching-shape local
+tensors. Local state wins over stale remote metadata. `state_path` /
+`metadata_path` are under `<node_state_dir>`.
 
-Properties:
+`on_global_update(state, outer_step)` receives cloned full state after a
+successful publish/commit. `snapshot()` returns `(outer_step, cloned_state)`
+under the lock.
 
-```python
-loop.processed_filenames
-loop.state_path
-loop.metadata_path
-```
+### Delta discovery and validation
 
-### Processed identity
+Processed identity is `(node_id, local_step, base_outer_step)`. Candidate
+filenames already present in the processed set are filtered before download.
+Discovery parses `nodes/<node_id>/delta_<local_step>.safetensors`; invalid paths
+are ignored.
 
-```text
-(node_id, local_step, base_outer_step)
-```
+`_download_delta(path)` downloads under a bounded local cache path using the
+transport and returns `load_delta()`. For each candidate the loop:
 
-Node and local step come from the path; base step comes from safetensors metadata.
+1. Downloads safetensors state + string metadata, skipping unreadable/corrupt
+   files with a warning.
+2. Rejects `base_outer_step != current_step` as stale.
+3. Rejects duplicate identities already processed.
+4. Requires exact floating-point key-set equality and shape match.
+5. Rejects any non-finite tensor values.
+6. Keeps only the highest local step per node for this round.
 
-`processed_filenames` reconstructs only node/local paths and cannot distinguish different base-step metadata for the same file.
+Persisting each candidate is validated before aggregation; one bad candidate is
+skipped without poisoning the round.
 
-### Candidate discovery
+### Round algorithm (`sync_once`)
 
-`_delta_candidates()` calls `hub.delta_paths()`, accepts paths parsed as:
+1. Copy processed set, current outer step, expected floating keys, and shapes.
+2. List/download/validate candidates outside the state lock.
+3. If no valid candidate exists: optionally save diagnostic metadata and emit
+   `outer_step` with zero included; return current step unchanged.
+4. Average valid deltas equally (`average_deltas`, FP32 accumulation).
+5. Under the lock, verify `outer_step` did not change; otherwise return without
+   publishing a stale candidate.
+6. Build candidate global weights + optimizer momentum on private copies.
+7. Compute ledger digest/count over candidate processed identities.
+8. Publish immutable `global/step_<candidate_step>.safetensors` and updated
+   `global/step_count.json` (with `protocol_version`, processed count/digest)
+   **before** committing local state. Publish failure leaves live state
+   identical to the previous round for safe retry.
+9. Under the lock commit candidate global/step/processed/momentum, then persist
+   local `outer_state.pt` and diagnostic `outer_metadata.json` atomically with
+   private permissions. A post-publish local-save failure logs a warning (state
+   is already published remotely).
+10. Invoke `on_global_update` with cloned state and emit `outer_step`.
 
-```text
-nodes/<node>/delta_<integer>.safetensors
-```
+`sync_once()` wraps `_sync_once()` in a lock so concurrent callers serialize.
 
-and sorts them by node, local step, and full path.
+### Local persistence
 
-### Delta download cache
-
-Downloads are cached under:
-
-```text
-<state_dir>/cache/deltas/<basename>
-```
-
-The basename omits the node ID, so two nodes with the same local step share a local path. Current code downloads immediately before reading, limiting immediate collision impact, but the cache is not safely node-namespaced.
-
-### One `sync_once()` round
-
-Under one outer lock:
-
-1. List and sort candidates.
-2. Download every candidate.
-3. Parse base outer step and construct identity.
-4. Skip already processed identities.
-5. Compute the expected floating/complex key set.
-6. Require exact delta key-set equality.
-7. Require matching shapes.
-8. Log and skip unreadable/corrupt/incompatible files.
-9. If no valid delta remains, emit an event and return.
-10. Average all valid deltas in FP32.
-11. Snapshot old global state, processed set, step, and momentum.
-12. Apply one Nesterov outer update.
-13. Increment outer step.
-14. Add valid identities to the processed set.
-15. Publish global state and metadata.
-16. Save local outer state.
-17. On publication/save failure, restore all in-memory snapshots and re-raise.
-18. Invoke `on_global_update` with a cloned full state.
-19. Emit `outer_step`.
-
-The lock covers all network I/O, so snapshots from the training thread can block for a full round.
-
-### Validation
-
-A delta is accepted when:
-
-- safetensors and metadata load;
-- keys exactly match all floating/complex global-state keys;
-- each shape matches.
-
-The implementation does not validate:
-
-- NaN/infinity;
-- magnitude;
-- staleness against the current outer step;
-- path/header node identity agreement;
-- algorithm marker;
-- model/config hash;
-- dtype compatibility;
-- cryptographic publisher identity.
-
-### Average
-
-```python
-average = sum(valid_deltas) / len(valid_deltas)
-```
-
-Every delta has equal weight. There is no participant, sample, token, age, or quality weighting.
-
-### In-process rollback
-
-If publishing or local persistence fails after in-memory mutation, the loop restores:
-
-```text
-global_state
-outer_step
-processed_deltas
-Nesterov momentum
-```
-
-The remote publication may already have succeeded before a later local failure, so the rollback cannot undo remote side effects.
-
-### Local master state
-
-`outer_state.pt`:
-
-```text
-global_state
-outer_step
-processed_deltas
-momentum
-```
-
-`outer_metadata.json`:
-
-```text
-outer_step
-processed_deltas
-updated_at
-```
-
-Both are written atomically through local temp-and-rename helpers. The JSON is diagnostic; the `.pt` file is authoritative.
+`outer_state.pt` contains global state, outer step, processed deltas, and
+momentum; `outer_metadata.json` contains step/processed/updated timestamp for
+diagnostics. Both use owner-only atomic temp-file writes. State loads with
+`weights_only=True`; invalid/non-finite local tensors are ignored.
 
 ### Remote recovery
 
-`adopt_global_state()` installs a complete remote state and outer step. It can reset momentum. It does not learn the remote processed-delta ledger or Nesterov momentum.
+`adopt_global_state(state, outer_step, reset_momentum=False)` installs a
+complete remote global/step after a crash and persists local state. It does not
+import the full remote processed list; the remote metadata ledger digest/count is
+informational. Deltas with base steps older than the adopted step are rejected
+as stale.
 
-A hard crash after remote publication but before local state persistence can cause the restarted master to aggregate already-published deltas again.
+### Background thread
 
-### Snapshot API
+`start()` launches `speedtronic-diloco-master` unless one is already alive.
+`is_alive` is a boolean property. The loop calls `sync_once()` immediately, waits
+`poll_interval`, and retries after logged exceptions. `stop()` signals the event
+and joins for at most 10 seconds; it does not force a final synchronization and
+can return while network work is still running.
 
-#### `snapshot()`
+### Unbounded growth and multiple masters
 
-Under the lock, returns the outer step and a clone of the complete global state.
+Historical deltas and immutable global step files are never deleted or
+compacted automatically; cache/disk usage grows with history. There is no leader
+election, lease, or compare-and-swap, so multiple masters maintain independent
+momentum/processed sets and can overwrite metadata with conflicting versions;
+operate one active master per repository.
 
-#### `start()`
-
-Starts one daemon thread named `speedtronic-diloco-master` unless one is already alive.
-
-#### Background loop
-
-The thread calls `sync_once()` immediately, waits `poll_interval`, and repeats. Exceptions are logged and retried on the next interval.
-
-#### `stop()`
-
-Sets an event and joins for at most 10 seconds. It does not force a final synchronization and can return while network work is still running.
-
-### `state_dict()` and `load_state_dict()`
-
-`state_dict()` returns:
-
-```text
-outer_step
-processed_deltas
-momentum
-global_state
-```
-
-`load_state_dict()` restores these values and writes the local state file as a side effect.
-
-### Unbounded growth
-
-The remote delta tree, processed ledger, per-version global cache, and redownload workload grow over time. There is no delta deletion, compaction, or protocol-level processed list.
-
-### Multiple masters
-
-No leader election, lease, or compare-and-swap protects global files. Multiple masters maintain independent momentum/processed sets and can overwrite the same paths with conflicting versions.
-
-Related: [Overview](references/distributed.md), [Hub Transport](references/distributed.md), and [Tensor Format](references/distributed.md).
+Related: [Overview](distributed.md), [Hub Transport](distributed.md), and [Tensor Format](distributed.md).
 
 
 ---
 
 ## Tensor and Wire Format
 
-_CPU tensor normalization, safetensors I/O, pseudo-gradients, averaging, path parsing, and distributed file schema._
+_CPU tensor normalization, private safetensors I/O, pseudo-gradients, averaging, path parsing, and versioned distributed file schema._
 ### `cpu_tensor(value)`
 
-```python
-value.detach().to(device="cpu").contiguous().clone()
-```
+Detaches, moves to CPU (copying only when needed), clones tied storage, and makes
+the tensor contiguous. Cloning ensures tied embedding/LM-head parameters can be
+serialized independently as safetensors requires.
 
-This removes autograd history, transfers to CPU, makes contiguous layout, and clones storage. Cloning allows tied embedding/LM-head parameters to be serialized together, which safetensors rejects when they share memory.
-
-### `cpu_state_dict(state)`
-
-Applies `cpu_tensor()` to every value and stringifies keys.
+`cpu_state_dict(state)` applies this to every value and stringifies keys.
 
 ### `save_safetensors(state, path, metadata=None)`
 
-1. Creates parent directories.
-2. Clones/normalizes every tensor.
-3. Calls `safetensors.torch.save_file`.
-4. Writes string metadata when supplied.
+Normalizes tensors, creates an owner-only parent directory, writes via an
+exclusive random temp file with `0600` permissions using
+`safetensors.torch.save_file`, then atomically replaces the destination. String
+metadata is stored in the header. Integer/boolean tensors may appear in global
+files but deltas contain only floating/complex state.
 
-Integer and boolean state can be saved in global model files, but deltas exclude them.
+`load_safetensors(path)` calls `safetensors.torch.load_file(path, device="cpu")`.
+`read_metadata(path)` reads header metadata via `safe_open`.
 
-### `load_safetensors(path)`
+### Pseudo-gradients and averaging
 
-Calls `safetensors.torch.load_file(path, device="cpu")`.
+`floating_state(state)` returns floating-point/complex keys.
+`compute_pseudo_gradient(baseline, current)` requires exact key-set and shape
+equality, returns `float32(baseline) - float32(current)` for floating/complex
+keys, and omits non-floating keys. The sign is outer direction to add to global
+weights.
 
-### `read_metadata(path)`
+`average_deltas(deltas)` rejects empty/mismatched key sets, accumulates in FP32,
+and divides equally by delta count. Shapes must match.
 
-Uses `safetensors.safe_open` to return safetensors header metadata as a string dictionary.
+`parse_delta_path(path)` accepts exactly
+`nodes/<node_id>/delta_<integer>.safetensors`; embedded metadata is checked by
+the outer loop.
 
-### `floating_state(state)`
+`load_delta(path)` reads metadata + tensors and converts load failures to a
+stable `ValueError` for skip/log handling. `metadata_json()` decodes JSON-like
+metadata strings or returns the original dictionary when any value is non-JSON.
 
-Returns keys whose tensors are floating-point or complex.
+### Global model and metadata
 
-### `compute_pseudo_gradient(baseline, current)`
-
-Requirements:
-
-- exact key-set equality;
-- exact shape equality.
-
-Output:
-
-```text
-float32(baseline) - float32(current)
-```
-
-for floating/complex keys. Non-floating keys are omitted. Any key or shape mismatch rejects the entire delta.
-
-The sign is intentionally baseline minus current: local optimization moves from baseline toward current, so this is the outer direction to add to global weights.
-
-### `average_deltas(deltas)`
-
-- Rejects an empty list.
-- Requires identical key sets.
-- Uses the first delta's shapes as references.
-- Accumulates in FP32.
-- Divides by the number of deltas.
-
-Dictionary key order is not significant.
-
-### `parse_delta_path(path)`
-
-Accepts exactly:
+Global weights live at immutable paths:
 
 ```text
-nodes/<node_id>/delta_<integer>.safetensors
+global/step_<outer_step:012d>.safetensors
 ```
 
-It splits on `/`, requires three segments, and parses the filename after removing `delta_` and `.safetensors`.
+Each contains the complete cloned `state_dict` (parameters, floating buffers,
+integer/boolean buffers, registered state). No tensor metadata accompanies the
+model file.
 
-It does not validate that the file's embedded node ID and local step match the path.
-
-### `load_delta(path)`
-
-1. Reads safetensors metadata.
-2. Loads tensor state.
-3. Converts tensor-loading failures to `ValueError` with a stable message.
-
-The outer loop catches that error, logs the filename, and skips the candidate.
-
-### `metadata_json(metadata)`
-
-Attempts to JSON-decode every metadata string. If any value is not valid JSON, it returns the original string dictionary. The current outer loop does not use this helper.
-
-### Global model file
-
-`global/latest.safetensors` contains the complete cloned `state_dict`:
-
-- trainable parameters;
-- floating buffers;
-- integer/boolean buffers;
-- other registered state entries.
-
-No safetensors metadata accompanies the global model. Version information is in `global/step_count.json`.
-
-### Global metadata file
+`global/step_count.json`:
 
 ```json
 {
   "algorithm": "dumb_diloco",
-  "model_file": "global/latest.safetensors",
+  "ledger_sha256": "...",
+  "model_file": "global/step_000000000012.safetensors",
   "optimizer": "nesterov_sgd",
   "outer_step": 12,
+  "processed_delta_count": "17",
+  "protocol_version": 3,
   "updated_at": "2026-01-01T12:00:00+00:00"
 }
 ```
 
-Bootstrap metadata adds:
-
-```json
-{"bootstrap": "true"}
-```
-
-Extra values are converted to strings.
+Bootstrap metadata adds `{"bootstrap": "true"}`. Extra metadata values are
+stringified. `GlobalMetadata.from_dict()` validates protocol versions `{2, 3}`
+and accepts legacy `step`/missing fields. `model_file` downloads are restricted
+to `global/(latest|step_<digits>).safetensors`.
 
 ### Node delta file
-
-Path:
 
 ```text
 nodes/<node_id>/delta_<local_step>.safetensors
@@ -1104,20 +807,17 @@ Header:
 }
 ```
 
-Tensor payload:
-
-```text
-baseline - current
-```
-
-in FP32 for floating/complex state keys.
+Tensor payload: `baseline - current` in FP32 for floating/complex state keys
+(or the configured `distributed.delta_quantization` dtype, recorded in metadata;
+the outer loop converts to FP32 while averaging).
 
 ### Full remote tree
 
 ```text
-<repo_id>/
+<repo>/
 ├── global/
-│   ├── latest.safetensors
+│   ├── step_000000000000.safetensors
+│   ├── step_000000000001.safetensors
 │   └── step_count.json
 └── nodes/
     ├── master-1/
@@ -1136,57 +836,30 @@ in FP32 for floating/complex state keys.
 ├── global/
 │   └── latest-<outer_step>.safetensors
 ├── outgoing/
-│   ├── latest.safetensors
+│   ├── step_<outer_step>.safetensors
 │   └── <node_id>_delta_<step>.safetensors
 └── cache/
     └── deltas/
-        └── delta_<step>.safetensors
+        └── <node_id>/<basename>
 ```
 
-Master additionally stores:
+`<state_root>` is `run.output_dir/distributed.state_dir` and the per-repo cache
+is under `run.output_dir/distributed.cache_dir`. Master additionally stores
+`outer_state.pt` and `outer_metadata.json`. All local state/cache files use
+owner-only permissions.
 
-```text
-outer_state.pt
-outer_metadata.json
-```
+### Compatibility and validation rules
 
-### Compatibility rules
+- Global installation is permissive: matching key/shape entries load; missing,
+  extra, or mismatched entries are tolerated/ignored.
+- Delta aggregation is strict: exact floating key set, matching shapes, finite
+  values, and valid base step; one bad delta is skipped in full.
+- There is no architecture/configuration fingerprint or delta signature.
+- Non-floating entries are published/installed globally but excluded from deltas.
+- Complex keys pass floating checks but arithmetic converts to FP32, so
+  imaginary components are not preserved as true complex optimization.
+- Safetensors prevents arbitrary pickle execution but does not authenticate
+  writers, encrypt data, or validate numerical finiteness (the outer loop does
+  finiteness validation).
 
-#### Model installation
-
-Global installation is permissive:
-
-- matching key/shape entries load;
-- missing local/global keys are tolerated;
-- shape mismatches are silently ignored.
-
-#### Delta validation
-
-Delta aggregation is strict:
-
-- floating key set must match exactly;
-- every shape must match;
-- one bad delta is skipped in full.
-
-There is no architecture/configuration fingerprint.
-
-### Non-floating state
-
-Non-floating entries:
-
-- are published in global model files;
-- are installed on workers;
-- do not appear in deltas;
-- do not receive outer updates.
-
-Models with running integer counters or model-specific non-floating synchronization semantics need custom handling.
-
-### Complex tensors
-
-Complex keys pass floating-state checks, but arithmetic converts to FP32. Imaginary components are not preserved as true complex optimization. Real-valued models are the safe path.
-
-### Safetensors safety
-
-Safetensors protects the tensor container from arbitrary pickle code execution, but it does not authenticate writers, encrypt data, or validate numerical values.
-
-Related: [Hub Transport](references/distributed.md), [Outer Loop](references/distributed.md), and [Security](references/operations.md).
+Related: [Hub Transport](distributed.md), [Outer Loop](distributed.md), and [Security](security-and-limitations.md).
