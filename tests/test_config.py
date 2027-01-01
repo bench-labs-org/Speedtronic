@@ -49,3 +49,23 @@ def test_secret_can_be_redacted_for_serialization(tmp_path: Path):
     path = tmp_path / "redacted.yaml"
     config.save(path)
     assert "secret" not in path.read_text(encoding="utf-8")
+
+
+def test_explicit_scheduler_horizon_is_preserved_and_data_target_syncs():
+    config = SpeedtronicConfig.from_dict(
+        {"run": {"max_steps": 10}, "scheduler": {"max_steps": 1000}}
+    )
+    assert config.scheduler.max_steps == 1000
+    defaulted = SpeedtronicConfig.from_dict({"run": {"max_steps": 500}, "data": {"max_steps": 100}})
+    assert defaulted.effective_max_steps == 100
+    assert defaulted.scheduler.max_steps == 100
+
+
+def test_conflicting_run_alias_and_nested_value_are_rejected():
+    with pytest.raises(ConfigError, match="conflicting"):
+        SpeedtronicConfig.from_dict({"name": "top", "run": {"name": "nested", "max_steps": 4}})
+
+
+def test_default_output_dir_uses_run_name():
+    config = SpeedtronicConfig.from_dict({"run": {"name": "my run", "max_steps": 1}})
+    assert config.run.output_dir == "runs/my-run"

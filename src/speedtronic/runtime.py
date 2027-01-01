@@ -84,6 +84,12 @@ def build_runtime(
         config = SpeedtronicConfig.from_dict(config).validate()
     else:
         config.validate()
+    if max_steps is not None:
+        if int(max_steps) <= 0:
+            raise ValueError("max_steps must be positive")
+        config.run.max_steps = int(max_steps)
+        config.scheduler.max_steps = int(max_steps)
+    output_dir = Path(str(config.run.output_dir))
     seed_everything(config.run.seed)
     resolved_device = resolve_device(device or config.run.device)
     precision = resolve_precision(config.precision, resolved_device)
@@ -96,7 +102,7 @@ def build_runtime(
     )
     checkpoint_directory = Path(config.checkpoint.directory)
     if not checkpoint_directory.is_absolute():
-        checkpoint_directory = Path(config.run.output_dir) / checkpoint_directory
+        checkpoint_directory = output_dir / checkpoint_directory
     checkpoint_manager = CheckpointManager(
         checkpoint_directory,
         every_steps=config.checkpoint.every_steps,
@@ -113,16 +119,14 @@ def build_runtime(
     if config.distributed.enabled:
         state_directory = Path(config.distributed.state_dir)
         if not state_directory.is_absolute():
-            state_directory = Path(config.run.output_dir) / state_directory
+            state_directory = output_dir / state_directory
         coordinator = DumbDiLoCoCoordinator(
             config.distributed,
             model,
             state_dir=state_directory,
             logger=logger,
         )
-    effective_max_steps = (
-        max_steps if max_steps is not None else (config.data.max_steps or config.run.max_steps)
-    )
+    effective_max_steps = int(max_steps) if max_steps is not None else config.effective_max_steps
     trainer = Trainer(
         model,
         optimizer,

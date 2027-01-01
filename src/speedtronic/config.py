@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import types
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -158,15 +159,17 @@ class OptimizerConfig:
 class SchedulerConfig:
     name: str = "cosine"
     warmup_steps: int = 100
-    max_steps: int = 1000
+    max_steps: int | None = None
     min_lr_ratio: float = 0.1
 
     def __post_init__(self) -> None:
         self.name = str(self.name).lower()
         if self.name not in {"cosine", "constant"}:
             raise ConfigError("scheduler.name must be 'cosine' or 'constant'")
-        if self.warmup_steps < 0 or self.max_steps <= 0:
-            raise ConfigError("scheduler steps must be non-negative/max_steps positive")
+        if self.warmup_steps < 0:
+            raise ConfigError("scheduler.warmup_steps must be non-negative")
+        if self.max_steps is not None and self.max_steps <= 0:
+            raise ConfigError("scheduler.max_steps must be positive when set")
         if not 0 <= self.min_lr_ratio <= 1:
             raise ConfigError("scheduler.min_lr_ratio must be in [0, 1]")
 
@@ -338,7 +341,7 @@ class RunConfig:
     seed: int = 1234
     device: str = "auto"
     max_steps: int = 1000
-    output_dir: str = "runs"
+    output_dir: str | None = None
     log_every: int | None = None
 
     def __post_init__(self) -> None:
@@ -346,6 +349,13 @@ class RunConfig:
             raise ConfigError("run.max_steps must be positive")
         if self.log_every is not None and self.log_every <= 0:
             raise ConfigError("run.log_every must be positive")
+        if self.output_dir is not None and not str(self.output_dir).strip():
+            raise ConfigError("run.output_dir must be a non-empty path when set")
+
+
+def _output_dir_for(name: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(name).strip()).strip("-.") or "run"
+    return f"runs/{slug}"
 
 
 @dataclass
@@ -381,28 +391,21 @@ class SpeedtronicConfig:
             self.data.vocab_size = self.model.vocab_size
         if self.data.seed is None:
             self.data.seed = self.run.seed
+        if self.run.output_dir is None:
+            self.run.output_dir = _output_dir_for(self.run.name)
         if self.run.log_every is not None and self.logging.every_steps == 1:
             self.logging.every_steps = self.run.log_every
-        if self.scheduler.max_steps <= 0:
-            self.scheduler.max_steps = self.run.max_steps
-        elif (
-            self.scheduler.max_steps == SchedulerConfig.max_steps
-            and self.run.max_steps != SchedulerConfig.max_steps
-        ):
-            # The historical default was 1000.  Keep the default schedule in
-            # sync with a shorter explicit run target unless the user supplied
-            # a different horizon after construction.
-            self.scheduler.max_steps = self.run.max_steps
-        if (
-            self.data.max_steps is not None
-            and self.scheduler.max_steps == SchedulerConfig.max_steps
-        ):
-            self.scheduler.max_steps = self.data.max_steps
+        if self.scheduler.max_steps is None:
+            self.scheduler.max_steps = self.effective_max_steps
         # A top-level value is authoritative when explicitly supplied.  The
         # nested model value remains useful for model construction.
         if self.gradient_checkpointing or self.model.gradient_checkpointing:
             self.gradient_checkpointing = True
             self.model.gradient_checkpointing = True
+
+    @property
+    def effective_max_steps(self) -> int:
+        return self.data.max_steps if self.data.max_steps is not None else self.run.max_steps
 
     @property
     def accumulation_steps(self) -> int:
@@ -478,7 +481,10 @@ class SpeedtronicConfig:
         run_values = dict(run_raw)
         for alias, target in run_aliases.items():
             if alias in values:
-                run_values[target] = values.pop(alias)
+                alias_value = values.pop(alias)
+                if target in run_values and run_values[target] != alias_value:
+                    raise ConfigError(f"conflicting run.{target} and top-level {alias} values")
+                run_values[target] = alias_value
         if run_values:
             values["run"] = run_values
         if "hub" in values and "distributed" not in values:
