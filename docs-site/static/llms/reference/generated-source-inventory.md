@@ -47,7 +47,7 @@ def __getattr__(name: str)
 
 **Import path:** `speedtronic._io`<br />
 **Purpose:** Small filesystem helpers for private state and exclusive atomic writes..<br />
-**Lines:** 75
+**Lines:** 78
 
 **Imported modules:** `__future__.annotations`, `os`, `tempfile`, `pathlib.Path`, `typing.Any`, `typing.BinaryIO`, `typing.Callable`
 
@@ -91,7 +91,7 @@ Copy file content atomically with owner-only permissions.
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 69 |
+| constant/alias | `__all__` | 72 |
 
 
 ### `src/speedtronic/_version.py`
