@@ -60,6 +60,7 @@ def test_async_global_poll_installs_on_training_thread(tmp_path):
     coordinator = DumbDiLoCoCoordinator(
         DistributedConfig(
             enabled=True,
+            node_id="node-a",
             role="worker",
             repo_id="org/run",
             inner_steps=1,
@@ -92,6 +93,7 @@ def test_coordinator_can_restart_after_stop(tmp_path):
     coordinator = DumbDiLoCoCoordinator(
         DistributedConfig(
             enabled=True,
+            node_id="node-a",
             role="worker",
             repo_id="org/run",
             inner_steps=1,
@@ -119,6 +121,7 @@ def test_async_delta_dispatch_does_not_block_training(tmp_path):
     coordinator = DumbDiLoCoCoordinator(
         DistributedConfig(
             enabled=True,
+            node_id="node-a",
             role="worker",
             repo_id="org/run",
             inner_steps=1,
@@ -157,6 +160,7 @@ def test_prepared_resume_restores_pending_upload(tmp_path):
     hub = BlockingHub()
     config = DistributedConfig(
         enabled=True,
+        node_id="node-a",
         role="worker",
         repo_id="org/run",
         inner_steps=1,
@@ -200,6 +204,7 @@ def test_master_refuses_bootstrap_after_metadata_read_failure(tmp_path):
     coordinator = DumbDiLoCoCoordinator(
         DistributedConfig(
             enabled=True,
+            node_id="node-a",
             role="master",
             repo_id="org/run",
             inner_steps=1,
@@ -221,6 +226,7 @@ def test_synchronous_delta_mode_remains_available(tmp_path):
     coordinator = DumbDiLoCoCoordinator(
         DistributedConfig(
             enabled=True,
+            node_id="node-a",
             role="worker",
             repo_id="org/run",
             inner_steps=1,
@@ -247,6 +253,7 @@ def test_boundary_upload_precedes_global_candidate_install(tmp_path):
     coordinator = DumbDiLoCoCoordinator(
         DistributedConfig(
             enabled=True,
+            node_id="node-a",
             role="worker",
             repo_id="org/run",
             inner_steps=1,
@@ -279,6 +286,7 @@ def test_restart_does_not_duplicate_upload_while_old_worker_alive(tmp_path):
     coordinator = DumbDiLoCoCoordinator(
         DistributedConfig(
             enabled=True,
+            node_id="node-a",
             role="worker",
             repo_id="org/run",
             inner_steps=1,
@@ -313,6 +321,7 @@ def test_async_delta_failure_keeps_baseline_for_cumulative_retry(tmp_path):
     coordinator = DumbDiLoCoCoordinator(
         DistributedConfig(
             enabled=True,
+            node_id="node-a",
             role="worker",
             repo_id="org/run",
             inner_steps=1,

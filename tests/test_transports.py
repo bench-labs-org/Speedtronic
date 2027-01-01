@@ -83,6 +83,7 @@ def test_filesystem_transport_roundtrip(tmp_path):
     transport = build_transport(
         DistributedConfig(
             enabled=True,
+            node_id="node-a",
             repo_id=str(tmp_path / "shared"),
             role="worker",
             transport="filesystem",

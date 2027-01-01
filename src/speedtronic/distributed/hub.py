@@ -22,11 +22,29 @@ class HubError(RuntimeError):
 
 
 class HubUnavailable(HubError):
-    pass
+    def __init__(self, message: str, *, permanent: bool = False) -> None:
+        super().__init__(message)
+        self.permanent = bool(permanent)
 
 
 class HubPrivacyError(HubError):
     pass
+
+
+def _is_permanent_hub_error(exc: Exception) -> bool:
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status is None:
+        status = getattr(exc, "status_code", None)
+    if status in {400, 401, 403, 404, 422}:
+        return True
+    return type(exc).__name__ in {
+        "BadRequestError",
+        "EntryNotFoundError",
+        "RepositoryNotFoundError",
+        "GatedRepoError",
+        "RevisionNotFoundError",
+    }
 
 
 @dataclass(frozen=True)
@@ -122,17 +140,20 @@ class HubClient:
     def _retry(self, operation: str, callback: Callable[[], Any]) -> Any:
         delay = self.retry_initial
         last_error: Exception | None = None
+        permanent = False
         for attempt in range(self.retry_attempts):
             try:
                 return callback()
             except Exception as exc:  # Hub SDK uses several exception classes.
                 last_error = exc
-                if attempt + 1 >= self.retry_attempts:
+                permanent = _is_permanent_hub_error(exc)
+                if permanent or attempt + 1 >= self.retry_attempts:
                     break
                 self.sleeper(delay)
                 delay = min(self.retry_max, delay * 2)
         raise HubUnavailable(
-            f"{operation} failed after {self.retry_attempts} attempts: {last_error}"
+            f"{operation} failed after {self.retry_attempts} attempts: {last_error}",
+            permanent=permanent,
         ) from last_error
 
     def create_repo(self, *, private: bool = True) -> Any:

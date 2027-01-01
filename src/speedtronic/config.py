@@ -296,10 +296,13 @@ class DistributedConfig:
             raise ConfigError("distributed.mode must be 'dumb_diloco' when enabled")
         if self.role not in {"single", "master", "worker"}:
             raise ConfigError("distributed.role must be single, master, or worker")
-        if self.enabled and self.role == "single":
-            # A repo-bearing run with no explicit role is a convenient master
-            # default; callers that want a worker must say so explicitly.
-            self.role = "master" if self.repo_id else "worker"
+        if self.enabled:
+            if self.role not in {"master", "worker"}:
+                raise ConfigError(
+                    "distributed.role must be explicitly master or worker when enabled"
+                )
+            if not self.node_id:
+                raise ConfigError("distributed.node_id is required when distributed is enabled")
         if self.node_id is not None:
             node_id = str(self.node_id).strip()
             if not node_id or node_id in {".", ".."} or "/" in node_id or "\\" in node_id:
@@ -384,8 +387,6 @@ class SpeedtronicConfig:
             raise ConfigError("ooo_backprop must be a boolean")
         if not 1 <= self.ooo_streams <= 8:
             raise ConfigError("ooo_streams must be between 1 and 8")
-        if self.distributed.enabled and self.distributed.role == "single":
-            self.distributed.role = "worker" if not self.distributed.repo_id else "master"
         if self.data.block_size is None:
             self.data.block_size = self.model.max_seq_len
         if self.data.vocab_size is None:

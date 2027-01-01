@@ -37,8 +37,23 @@ def test_unknown_keys_and_invalid_batch():
         SpeedtronicConfig.from_dict({"data": {"micro_batch_size": 3, "target_batch_size": 4}})
 
 
-def test_distributed_role_inference():
-    config = SpeedtronicConfig.from_dict({"distributed": {"enabled": True, "repo_id": "org/run"}})
+def test_distributed_role_and_node_id_are_required():
+    with pytest.raises(ConfigError, match="role"):
+        SpeedtronicConfig.from_dict({"distributed": {"enabled": True, "repo_id": "org/run"}})
+    with pytest.raises(ConfigError, match="node_id"):
+        SpeedtronicConfig.from_dict(
+            {"distributed": {"enabled": True, "repo_id": "org/run", "role": "master"}}
+        )
+    config = SpeedtronicConfig.from_dict(
+        {
+            "distributed": {
+                "enabled": True,
+                "repo_id": "org/run",
+                "role": "master",
+                "node_id": "master-1",
+            }
+        }
+    )
     assert config.distributed.role == "master"
 
 

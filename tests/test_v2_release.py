@@ -105,6 +105,7 @@ def test_v2_config_serializes_all_new_sections():
                 "enabled": True,
                 "repo_id": "org/run",
                 "role": "master",
+                "node_id": "master-1",
                 "async_delta_upload": True,
             },
         }
