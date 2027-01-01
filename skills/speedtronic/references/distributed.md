@@ -135,7 +135,7 @@ See [Hub Transport](distributed.md) and [Tensor Format](distributed.md) for exac
 
 ### Asynchrony boundary
 
-Only the master's outer aggregation runs in a background thread. Worker startup, polls, and uploads execute synchronously on the training thread. Hub retries can therefore delay a local loop even though nodes do not wait for stragglers or fixed rounds.
+The master's outer aggregation runs in a background thread. By default, worker delta uploads and global polls also run in separate background lanes; the training thread only takes state snapshots, installs completed globals at step callbacks, and queues work. Set the async flags to `false` for synchronous transport.
 
 ### v2 non-blocking transport
 
@@ -144,9 +144,9 @@ In 2.0, delta dispatch is asynchronous by default. The training thread snapshots
 Set `async_delta_upload: false` and `async_global_poll: false` for the v1 synchronous behavior. See [Coordinator](distributed.md) and [migration](v2-overview-and-migration.md).
 
 
-- All valid deltas in one poll receive equal weight.
-- There is no staleness weighting, token weighting, participant weighting, or quorum.
-- Deltas can be based on stale or unrelated global versions.
+- Each node contributes at most one delta per outer round (its latest local step for the current base step).
+- All valid deltas in one round receive equal weight.
+- There is no staleness weighting, token weighting, participant weighting, or quorum; deltas with a stale `base_outer_step` are rejected.
 - Nodes do not coordinate a common membership snapshot.
 - Non-floating buffers are published globally but excluded from deltas and outer updates.
 
@@ -174,13 +174,13 @@ A local trainer checkpoint can include the coordinator baseline and the full mas
 
 - Fixed global weight and metadata paths are separate uploads, not an atomic transaction.
 - Historical deltas are never deleted.
-- The master redownloads all listed candidates to inspect metadata before deduping.
+- The master downloads unprocessed candidate deltas before stale/base-step and identity checks.
 - The processed-delta ledger is local, not published in Hub metadata.
 - Multiple masters can overwrite each other.
 - Nodes with the same seed can see identical data unless users provide different data/seed.
 - Complex tensors are treated through float32 conversion rather than true complex arithmetic.
-- A stopped coordinator can be started again by a later trainer call; bounded
-  shutdown may leave a daemon Hub request running until it returns.
+- A stopped coordinator can be restarted only after its bounded worker threads exit; a thread that outlives the timeout remains a daemon resource warning.
+- A local checkpoint can restore one bounded pending upload; it does not reconstruct every uncommitted inner optimizer step.
 
 Continue with [Coordinator](distributed.md), [Hub Transport](distributed.md), [Outer Loop](distributed.md), and [Tensor Format](distributed.md).
 
@@ -307,7 +307,7 @@ Missing keys, extra local keys, and shape mismatches are retained/ignored rather
 boundary = step % inner_steps == 0
 ```
 
-At a boundary it uploads and force-polls. At other steps it polls only if `poll_interval` elapsed since the last poll.
+At a boundary it computes and dispatches the pseudo-gradient against the installed baseline, then installs any completed global candidate. At other steps it polls only if `poll_interval` elapsed since the last poll.
 
 Worker poll:
 
@@ -333,12 +333,7 @@ delta = compute_pseudo_gradient(baseline, current)
 hub.upload_delta(... base_outer_step=last_global_step ...)
 ```
 
-Only after successful upload does the coordinator:
-
-- set `_last_uploaded_step`;
-- advance the baseline to `current`.
-
-A failed upload leaves the baseline unchanged. The next boundary can therefore recompute a cumulative delta unless a global installation resets the baseline first.
+The baseline advances only when a global model is installed, never when a local upload succeeds. Uploading only records `_last_uploaded_step`. This keeps the pseudo-gradient origin aligned with the shared global version; the master rejects deltas whose `base_outer_step` is not its current outer step. At a boundary, the upload is computed before any candidate global install so a newly installed model cannot turn the round into an all-zero delta.
 
 ### v2 asynchronous dispatch
 
@@ -349,11 +344,10 @@ optimizer step is not held behind that network call. A second boundary while
 the slot is occupied returns without waiting and emits
 `delta_upload_skipped`.
 
-A successful completion advances the baseline to the immutable target
-snapshot only when the baseline generation is unchanged. A failed upload
-leaves the baseline in place, so the next accepted boundary can send a
-cumulative delta. A global installation increments the generation and prevents
-an older in-flight completion from overwriting the new baseline.
+A successful completion records `_last_uploaded_step`; it does not overwrite the
+installed baseline. A global installation replaces the model and baseline, and
+the master's stale-base check prevents an older in-flight delta from being
+mixed into a newer round.
 
 `async_global_poll: true` submits metadata/state fetches to a separate worker.
 The uploader/poll workers never mutate the live model; global state is
@@ -391,27 +385,22 @@ pending_delta_step
 outer (master only)
 ```
 
-`pending_delta` and `pending_delta_step` are currently never populated by normal upload logic. `last_uploaded_step` is informational and does not suppress repeated uploads.
+`pending_upload` carries the one immutable in-flight job. Legacy `pending_delta` and `pending_delta_step` remain only for older inspection tools and are omitted when `pending_upload` is present. `last_uploaded_step` is informational and does not suppress repeated uploads.
 
 `load_state_dict()` restores counters, baseline, pending fields, and optional master outer state. It does not enforce that saved role/node ID matches the current process.
 
-### Resume ordering caveat
+### Resume ordering
 
-The trainer:
-
-1. calls `coordinator.start()`, which may install and baseline a fresh global;
-2. then calls `coordinator.load_state_dict()` with deferred checkpoint state.
-
-The checkpointed baseline can overwrite the baseline established by fresh global installation. On a worker resume, that can pair a newer model with an older baseline and produce a large unintended pseudo-gradient. This is a correctness limitation addressed by v2's prepared startup state.
+The trainer stages coordinator state through `prepare_state()` before startup. A worker applies the checkpointed baseline and pending upload, then checks for a newer published global before starting local work. A master applies prepared state and starts its outer loop; the next outer round validates base steps before publishing.
 
 ### Stop behavior
 
-`stop()` marks the coordinator stopped and asks the master outer thread to stop. It:
+`stop()` marks the coordinator stopped, sets its worker stop events, and requests the master outer thread to stop. It:
 
 - does not force a partial delta;
 - does not force a final outer sync;
-- joins the thread for up to 10 seconds;
-- does not clear `_started`.
+- joins worker threads for the configured timeout and the outer thread for up to 10 seconds;
+- clears `_started` only once no old worker thread is alive; `start()` is a no-op while an old worker is still alive.
 
 A worker retains its latest local/global state. A master retains its local outer state after successful publication/save.
 
@@ -419,11 +408,14 @@ A worker retains its latest local/global state. A master retains its local outer
 
 | Failure | Behavior |
 |---|---|
+| Master public-repository verification | `HubPrivacyError`; startup aborts before publishing |
+| Master metadata read failure | Error; refuses to bootstrap and aborts startup |
 | Initial repository/create/grant | Warning; local loop continues |
 | Initial worker Hub read | Warning; local weights remain |
 | Poll failure | Warning; model unchanged |
-| Key/shape mismatch in delta | Error log; no upload |
-| Upload failure | Warning; baseline not advanced |
+| Key/shape/non-finite mismatch in delta | Skip/log; no outer update |
+| Stale `base_outer_step` delta | Skip/log as stale |
+| Upload failure | Warning; baseline unchanged |
 | Corrupt local global cache | Delete and redownload |
 | Wrong model passed to callback | `ValueError` stops training |
 
@@ -799,11 +791,11 @@ loop.metadata_path
 
 Node and local step come from the path; base step comes from safetensors metadata.
 
-`processed_filenames` reconstructs only node/local paths and cannot distinguish different base-step metadata for the same file.
+`processed_filenames` reconstructs node/local paths and is used to pre-filter `_delta_candidates()` before download. The identity set also stores base-step metadata for exact dedupe.
 
 ### Candidate discovery
 
-`_delta_candidates()` calls `hub.delta_paths()`, accepts paths parsed as:
+`_delta_candidates()` calls `hub.delta_paths()`, skips filenames already in `processed_filenames`, accepts paths parsed as:
 
 ```text
 nodes/<node>/delta_<integer>.safetensors
@@ -816,50 +808,44 @@ and sorts them by node, local step, and full path.
 Downloads are cached under:
 
 ```text
-<state_dir>/cache/deltas/<basename>
+<state_dir>/cache/deltas/<node_id>/<basename>
 ```
 
-The basename omits the node ID, so two nodes with the same local step share a local path. Current code downloads immediately before reading, limiting immediate collision impact, but the cache is not safely node-namespaced.
+The node directory prevents collisions when multiple nodes share a local step number.
 
 ### One `sync_once()` round
 
-Under one outer lock:
+The round runs under a dedicated sync lock; network I/O happens outside the state lock:
 
-1. List and sort candidates.
-2. Download every candidate.
-3. Parse base outer step and construct identity.
-4. Skip already processed identities.
-5. Compute the expected floating/complex key set.
-6. Require exact delta key-set equality.
-7. Require matching shapes.
-8. Log and skip unreadable/corrupt/incompatible files.
-9. If no valid delta remains, emit an event and return.
-10. Average all valid deltas in FP32.
-11. Snapshot old global state, processed set, step, and momentum.
-12. Apply one Nesterov outer update.
-13. Increment outer step.
-14. Add valid identities to the processed set.
-15. Publish global state and metadata.
-16. Save local outer state.
-17. On publication/save failure, restore all in-memory snapshots and re-raise.
-18. Invoke `on_global_update` with a cloned full state.
-19. Emit `outer_step`.
+1. List candidate paths not already processed.
+2. Download candidates and parse `base_outer_step`.
+3. Reject stale deltas whose base step is not the current outer step; reject non-finite values.
+4. Require exact delta key-set equality and matching shapes.
+5. Keep only the latest local step per node for this round.
+6. Log and skip unreadable/corrupt/incompatible files.
+7. If no valid delta remains, emit an event and return.
+8. Average the round's node deltas in FP32.
+9. Build a candidate optimizer/global state on private copies.
+10. Publish candidate global weights and metadata to the Hub.
+11. Only after publication succeeds, commit candidate global state, step, momentum, and processed identities under the lock.
+12. Persist local outer state; a local persistence failure is logged but does not roll back the already-published round.
+13. Invoke `on_global_update` with a cloned full state and emit `outer_step`.
 
-The lock covers all network I/O, so snapshots from the training thread can block for a full round.
+`state_dict()` and checkpoints only observe committed rounds.
 
 ### Validation
 
 A delta is accepted when:
 
 - safetensors and metadata load;
+- `base_outer_step` equals the current outer step;
 - keys exactly match all floating/complex global-state keys;
-- each shape matches.
+- each shape matches;
+- every tensor is finite.
 
 The implementation does not validate:
 
-- NaN/infinity;
-- magnitude;
-- staleness against the current outer step;
+- magnitude/outlier norms;
 - path/header node identity agreement;
 - algorithm marker;
 - model/config hash;
@@ -869,23 +855,14 @@ The implementation does not validate:
 ### Average
 
 ```python
-average = sum(valid_deltas) / len(valid_deltas)
+average = sum(round_deltas) / len(round_deltas)
 ```
 
-Every delta has equal weight. There is no participant, sample, token, age, or quality weighting.
+Each node contributes at most one delta per round (the latest local step for that node). There is no participant, sample, token, age, or quality weighting.
 
-### In-process rollback
+### Candidate commit behavior
 
-If publishing or local persistence fails after in-memory mutation, the loop restores:
-
-```text
-global_state
-outer_step
-processed_deltas
-Nesterov momentum
-```
-
-The remote publication may already have succeeded before a later local failure, so the rollback cannot undo remote side effects.
+The outer loop does not mutate live state during publication. It builds a candidate optimizer and candidate global state on private copies, publishes, and swaps them in under the lock only after success. A failed publication leaves the live state unchanged and can be retried. A local persistence failure after a successful publication is logged; the committed remote round is not rolled back.
 
 ### Local master state
 
@@ -906,13 +883,11 @@ processed_deltas
 updated_at
 ```
 
-Both are written atomically through local temp-and-rename helpers. The JSON is diagnostic; the `.pt` file is authoritative.
+Both are written atomically through local temp-and-rename helpers. The JSON is diagnostic; the `.pt` file is authoritative and loads with `weights_only=True`. Invalid or non-finite local tensors are ignored during load.
 
 ### Remote recovery
 
-`adopt_global_state()` installs a complete remote state and outer step. It can reset momentum. It does not learn the remote processed-delta ledger or Nesterov momentum.
-
-A hard crash after remote publication but before local state persistence can cause the restarted master to aggregate already-published deltas again.
+`adopt_global_state()` installs a complete remote state and outer step. It can reset momentum. It does not import the remote processed-delta ledger; deltas with base steps older than the adopted step are rejected as stale.
 
 ### Snapshot API
 

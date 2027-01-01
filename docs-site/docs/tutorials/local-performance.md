@@ -63,7 +63,7 @@ optimizer:
   fused: null
 ```
 
-Speedtronic probes fused AdamW on CUDA and falls back if construction fails. The model is built on CPU before being moved, so the current probe and actual construction can disagree about device placement.
+Speedtronic moves the model to the resolved device before constructing the optimizer, so the fused-AdamW capability probe and actual parameters share a device. Construction failures still fall back to ordinary AdamW.
 
 ## `torch.compile`
 

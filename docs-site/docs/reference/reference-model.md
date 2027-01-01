@@ -161,16 +161,13 @@ model(
 - `input_ids` must be `(batch, sequence)`.
 - Sequence length cannot exceed `block_size`.
 - Labels must be same length or one shorter.
-- Same-length labels are shifted to `labels[:, 1:]`.
-- Logits are truncated to `[:, :-1]`.
+- Same-length labels are already aligned with the full logits (one next-token label per input position).
+- For `(batch, T-1)` labels, logits are truncated to `[:, :-1]`.
 - `-100` labels are ignored.
-- Empty/all-ignored labels produce a differentiable zero.
+- All-ignored labels produce a differentiable zero.
 
-:::warning Current causal alignment
-
-The built-in synthetic/text datasets return one next-token label per input position. Speedtronic 2.0 consumes that already-shifted contract without shifting the labels a second time. Custom models should follow the same convention.
-
-:::
+The built-in synthetic/text datasets use this next-token contract, so do not
+shift same-length labels again in a custom model.
 
 ## Compatibility aliases
 

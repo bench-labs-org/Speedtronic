@@ -141,7 +141,7 @@ See [Hub Transport](./hub-transport) and [Tensor Format](./tensor-format) for ex
 
 ## Asynchrony boundary
 
-Only the master's outer aggregation runs in a background thread. Worker startup, polls, and uploads execute synchronously on the training thread. Hub retries can therefore delay a local loop even though nodes do not wait for stragglers or fixed rounds.
+The master's outer aggregation runs in a background thread. By default, worker delta uploads and global polls also run in separate background lanes; the training thread only takes state snapshots, installs completed globals at step callbacks, and queues work. Set the async flags to `false` for synchronous transport.
 
 ## v2 non-blocking transport
 
@@ -150,9 +150,9 @@ In 2.0, delta dispatch is asynchronous by default. The training thread snapshots
 Set `async_delta_upload: false` and `async_global_poll: false` for the v1 synchronous behavior. See [Coordinator](./coordinator) and [migration](../v2/migration).
 
 
-- All valid deltas in one poll receive equal weight.
-- There is no staleness weighting, token weighting, participant weighting, or quorum.
-- Deltas can be based on stale or unrelated global versions.
+- Each node contributes at most one delta per outer round (its latest local step for the current base step).
+- All valid deltas in one round receive equal weight.
+- There is no staleness weighting, token weighting, participant weighting, or quorum; deltas with a stale `base_outer_step` are rejected.
 - Nodes do not coordinate a common membership snapshot.
 - Non-floating buffers are published globally but excluded from deltas and outer updates.
 
@@ -180,12 +180,12 @@ Any account with repository write access can replace global weights, deltas, met
 
 - Fixed global weight and metadata paths are separate uploads, not an atomic transaction.
 - Historical deltas are never deleted.
-- The master redownloads all listed candidates to inspect metadata before deduping.
+- The master downloads unprocessed candidate deltas before stale/base-step and identity checks.
 - The processed-delta ledger is local, not published in Hub metadata.
 - Multiple masters can overwrite each other.
 - Nodes with the same seed can see identical data unless users provide different data/seed.
 - Complex tensors are treated through float32 conversion rather than true complex arithmetic.
-- A stopped coordinator can be started again by a later trainer call; bounded
-  shutdown may leave a daemon Hub request running until it returns.
+- A stopped coordinator can be restarted only after its bounded worker threads exit; a thread that outlives the timeout remains a daemon resource warning.
+- A local checkpoint can restore one bounded pending upload; it does not reconstruct every uncommitted inner optimizer step.
 
 Continue with [Coordinator](./coordinator), [Hub Transport](./hub-transport), [Outer Loop](./outer-loop), and [Tensor Format](./tensor-format).

@@ -124,7 +124,7 @@ Missing keys, extra local keys, and shape mismatches are retained/ignored rather
 boundary = step % inner_steps == 0
 ```
 
-At a boundary it uploads and force-polls. At other steps it polls only if `poll_interval` elapsed since the last poll.
+At a boundary it computes and dispatches the pseudo-gradient against the installed baseline, then installs any completed global candidate. At other steps it polls only if `poll_interval` elapsed since the last poll.
 
 Worker poll:
 
@@ -150,12 +150,7 @@ delta = compute_pseudo_gradient(baseline, current)
 hub.upload_delta(... base_outer_step=last_global_step ...)
 ```
 
-Only after successful upload does the coordinator:
-
-- set `_last_uploaded_step`;
-- advance the baseline to `current`.
-
-A failed upload leaves the baseline unchanged. The next boundary can therefore recompute a cumulative delta unless a global installation resets the baseline first.
+The baseline advances only when a global model is installed, never when a local upload succeeds. Uploading only records `_last_uploaded_step`. This keeps the pseudo-gradient origin aligned with the shared global version; the master rejects deltas whose `base_outer_step` is not its current outer step. At a boundary, the upload is computed before any candidate global install so a newly installed model cannot turn the round into an all-zero delta.
 
 ## v2 asynchronous dispatch
 
@@ -166,11 +161,10 @@ optimizer step is not held behind that network call. A second boundary while
 the slot is occupied returns without waiting and emits
 `delta_upload_skipped`.
 
-A successful completion advances the baseline to the immutable target
-snapshot only when the baseline generation is unchanged. A failed upload
-leaves the baseline in place, so the next accepted boundary can send a
-cumulative delta. A global installation increments the generation and prevents
-an older in-flight completion from overwriting the new baseline.
+A successful completion records `_last_uploaded_step`; it does not overwrite the
+installed baseline. A global installation replaces the model and baseline, and
+the master's stale-base check prevents an older in-flight delta from being
+mixed into a newer round.
 
 `async_global_poll: true` submits metadata/state fetches to a separate worker.
 The uploader/poll workers never mutate the live model; global state is
@@ -208,27 +202,22 @@ pending_delta_step
 outer (master only)
 ```
 
-`pending_delta` and `pending_delta_step` are currently never populated by normal upload logic. `last_uploaded_step` is informational and does not suppress repeated uploads.
+`pending_upload` carries the one immutable in-flight job. Legacy `pending_delta` and `pending_delta_step` remain only for older inspection tools and are omitted when `pending_upload` is present. `last_uploaded_step` is informational and does not suppress repeated uploads.
 
 `load_state_dict()` restores counters, baseline, pending fields, and optional master outer state. It does not enforce that saved role/node ID matches the current process.
 
-## Resume ordering caveat
+## Resume ordering
 
-The trainer:
-
-1. calls `coordinator.start()`, which may install and baseline a fresh global;
-2. then calls `coordinator.load_state_dict()` with deferred checkpoint state.
-
-The checkpointed baseline can overwrite the baseline established by fresh global installation. On a worker resume, that can pair a newer model with an older baseline and produce a large unintended pseudo-gradient. This is a correctness limitation addressed by v2's prepared startup state.
+The trainer stages coordinator state through `prepare_state()` before startup. A worker applies the checkpointed baseline and pending upload, then checks for a newer published global before starting local work. A master applies prepared state and starts its outer loop; the next outer round validates base steps before publishing.
 
 ## Stop behavior
 
-`stop()` marks the coordinator stopped and asks the master outer thread to stop. It:
+`stop()` marks the coordinator stopped, sets its worker stop events, and requests the master outer thread to stop. It:
 
 - does not force a partial delta;
 - does not force a final outer sync;
-- joins the thread for up to 10 seconds;
-- does not clear `_started`.
+- joins worker threads for the configured timeout and the outer thread for up to 10 seconds;
+- clears `_started` only once no old worker thread is alive; `start()` is a no-op while an old worker is still alive.
 
 A worker retains its latest local/global state. A master retains its local outer state after successful publication/save.
 
@@ -236,11 +225,14 @@ A worker retains its latest local/global state. A master retains its local outer
 
 | Failure | Behavior |
 |---|---|
+| Master public-repository verification | `HubPrivacyError`; startup aborts before publishing |
+| Master metadata read failure | Error; refuses to bootstrap and aborts startup |
 | Initial repository/create/grant | Warning; local loop continues |
 | Initial worker Hub read | Warning; local weights remain |
 | Poll failure | Warning; model unchanged |
-| Key/shape mismatch in delta | Error log; no upload |
-| Upload failure | Warning; baseline not advanced |
+| Key/shape/non-finite mismatch in delta | Skip/log; no outer update |
+| Stale `base_outer_step` delta | Skip/log as stale |
+| Upload failure | Warning; baseline unchanged |
 | Corrupt local global cache | Delete and redownload |
 | Wrong model passed to callback | `ValueError` stops training |
 

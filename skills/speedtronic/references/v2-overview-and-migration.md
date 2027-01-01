@@ -65,6 +65,8 @@ optimizer:
   name: muon
   muon_plus: true
   cautious: true
+  muon_lr: 0.02
+  adamw_lr: 0.0003
   muon_momentum: 0.95
   muon_ns_steps: 5
   muon_norm_eps: 1.0e-8

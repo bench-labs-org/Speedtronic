@@ -166,8 +166,8 @@ trainer = Trainer(..., logger=logger)
 
 Hook exceptions are isolated from training. The logger writes a warning and continues. This protects the loop but can hide broken observability integrations unless warnings are monitored.
 
-## Concurrency caveat
+## Concurrency
 
-DumbDiLoCo's master outer thread can emit `outer_step` while the training thread emits other events. `MetricLogger` does not synchronize JSONL appends or hook calls across those threads.
+DumbDiLoCo's master outer thread can emit `outer_step` while the training thread emits other events. `MetricLogger` serializes event emission, JSONL appends, and hook dispatch with a per-logger lock. Hook implementations should still be thread-safe and avoid long blocking work because they run while the emitting thread waits.
 
 See [Observability Tutorial](../tutorials/observability) and [DumbDiLoCo](../distributed/overview).

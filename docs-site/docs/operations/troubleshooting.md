@@ -111,11 +111,11 @@ The complete loader pass yielded no items. Check:
 
 The configured serialized path is absent or is not a PyTorch Dataset.
 
-Never load an untrusted `.pt` dataset; `weights_only=False` permits pickle code execution.
+Never treat `.pt` datasets as arbitrary Python objects. They now load with `weights_only=True`; custom `Dataset` classes cannot be serialized this way. Pass a Dataset object programmatically or use a safe primitive/tensor file. Saving arbitrary pickle objects is rejected.
 
 ### Duplicate text data with workers
 
-The bundled text iterable dataset is not worker-sharded. Set `num_workers: 0` or implement worker-aware sharding.
+`TextFileTokenDataset` yields disjoint blocks per worker but still reads and tokenizes the full file in each worker. Use zero workers for CPU-bound tokenization or pre-shard/pre-tokenize large corpora.
 
 ### Broken custom tokenizer
 
@@ -148,7 +148,7 @@ Explicit CPU BF16 is not capability-checked. Use FP32 if the installed PyTorch/c
 
 ### Fused AdamW not used
 
-Fused construction is best-effort and may fail because of device placement or backend support. No warning is emitted by the fallback path.
+Fused construction is best-effort and may fail because the backend or shape combination is unsupported. The fallback to ordinary AdamW is silent unless the caller inspects the optimizer type.
 
 ## Compilation
 
@@ -168,7 +168,7 @@ Compilation cost can dominate a four-step smoke test. Keep `compile: false` for 
 
 ### Run ends during warmup
 
-Set `scheduler.max_steps` and `warmup_steps` explicitly. Programmatic run-target overrides do not reliably update the default 1000-step scheduler.
+Set `scheduler.max_steps` and `warmup_steps` explicitly. A scheduler left at its default 1000 horizon follows the effective `run.max_steps` target so the schedule ends with training.
 
 ### Logged LR is one step ahead
 
@@ -176,7 +176,7 @@ The optimizer steps before the scheduler advances, and metrics read the post-sch
 
 ## GradScaler behavior
 
-On CUDA FP16, an overflow can cause `GradScaler` to skip the optimizer update while Speedtronic still increments the global step and scheduler. A sudden high loss or unchanged parameters around an early step can indicate this.
+On CUDA FP16, an overflow can cause `GradScaler` to skip the optimizer update. Speedtronic emits `optimizer_step_skipped` and continues without incrementing the global step, scheduler, or coordinator boundary. A sudden high loss or unchanged parameters around an early step can indicate this.
 
 ## Checkpoint and resume
 
@@ -206,7 +206,7 @@ DataLoader position and worker state are not checkpointed. Expect approximate re
 
 ### Final step not saved
 
-Only exact checkpoint intervals save. A final off-interval step is lost from the latest checkpoint.
+The trainer forces one final checkpoint after a successful fit if the final step falls off interval. A crash before the final save still leaves the last interval checkpoint.
 
 ### Checkpoint shape mismatch
 
@@ -228,7 +228,7 @@ The adapter has no public close method. Finish the run through the Wandb API or 
 
 ### JSONL has concurrent writes
 
-The master outer thread and trainer can emit concurrently. The logger does not lock JSONL appends or hook invocation.
+The master outer thread and trainer can emit concurrently. `MetricLogger` serializes event emission, JSONL appends, and hook dispatch with a per-logger lock; hooks should still avoid blocking work.
 
 ## DumbDiLoCo
 

@@ -10,7 +10,7 @@ This documentation project inventories:
 - every direct class method;
 - module constants and compatibility aliases;
 - all v1 and v2 test functions in the repository;
-- both shipped YAML configurations;
+- all three shipped YAML configurations;
 - both shipped examples;
 - package metadata, source manifest, license, and ignore rules through the operational pages.
 

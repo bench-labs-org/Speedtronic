@@ -526,11 +526,11 @@ The complete loader pass yielded no items. Check:
 
 The configured serialized path is absent or is not a PyTorch Dataset.
 
-Never load an untrusted `.pt` dataset; `weights_only=False` permits pickle code execution.
+Never treat `.pt` datasets as arbitrary Python objects. They now load with `weights_only=True`; custom `Dataset` classes cannot be serialized this way. Pass a Dataset object programmatically or use a safe primitive/tensor file. Saving arbitrary pickle objects is rejected.
 
 #### Duplicate text data with workers
 
-The bundled text iterable dataset is not worker-sharded. Set `num_workers: 0` or implement worker-aware sharding.
+`TextFileTokenDataset` yields disjoint blocks per worker but still reads and tokenizes the full file in each worker. Use zero workers for CPU-bound tokenization or pre-shard/pre-tokenize large corpora.
 
 #### Broken custom tokenizer
 
@@ -563,7 +563,7 @@ Explicit CPU BF16 is not capability-checked. Use FP32 if the installed PyTorch/c
 
 #### Fused AdamW not used
 
-Fused construction is best-effort and may fail because of device placement or backend support. No warning is emitted by the fallback path.
+Fused construction is best-effort and may fail because the backend or shape combination is unsupported. The fallback to ordinary AdamW is silent unless the caller inspects the optimizer type.
 
 ### Compilation
 
@@ -583,7 +583,7 @@ Compilation cost can dominate a four-step smoke test. Keep `compile: false` for 
 
 #### Run ends during warmup
 
-Set `scheduler.max_steps` and `warmup_steps` explicitly. Programmatic run-target overrides do not reliably update the default 1000-step scheduler.
+Set `scheduler.max_steps` and `warmup_steps` explicitly. A scheduler left at its default 1000 horizon follows the effective `run.max_steps` target so the schedule ends with training.
 
 #### Logged LR is one step ahead
 
@@ -591,7 +591,7 @@ The optimizer steps before the scheduler advances, and metrics read the post-sch
 
 ### GradScaler behavior
 
-On CUDA FP16, an overflow can cause `GradScaler` to skip the optimizer update while Speedtronic still increments the global step and scheduler. A sudden high loss or unchanged parameters around an early step can indicate this.
+On CUDA FP16, an overflow can cause `GradScaler` to skip the optimizer update. Speedtronic emits `optimizer_step_skipped` and continues without incrementing the global step, scheduler, or coordinator boundary. A sudden high loss or unchanged parameters around an early step can indicate this.
 
 ### Checkpoint and resume
 
@@ -621,7 +621,7 @@ DataLoader position and worker state are not checkpointed. Expect approximate re
 
 #### Final step not saved
 
-Only exact checkpoint intervals save. A final off-interval step is lost from the latest checkpoint.
+The trainer forces one final checkpoint after a successful fit if the final step falls off interval. A crash before the final save still leaves the last interval checkpoint.
 
 #### Checkpoint shape mismatch
 
@@ -643,7 +643,7 @@ The adapter has no public close method. Finish the run through the Wandb API or 
 
 #### JSONL has concurrent writes
 
-The master outer thread and trainer can emit concurrently. The logger does not lock JSONL appends or hook invocation.
+The master outer thread and trainer can emit concurrently. `MetricLogger` serializes event emission, JSONL appends, and hook dispatch with a per-logger lock; hooks should still avoid blocking work.
 
 ### DumbDiLoCo
 
@@ -751,15 +751,11 @@ Related: [Security and Limitations](operations.md), [Configuration](configuratio
 _Trust boundaries, unsafe deserialization, Hub writer risks, known correctness issues, and non-goals in Speedtronic 2.0.0._
 ### Security boundaries
 
-#### Pickle-capable local files
+#### Safe local loading
 
-The following paths use `torch.load(..., weights_only=False)` or equivalent pickle-capable loading:
+Local trainer checkpoints, serialized `data.dataset` files, and master `outer_state.pt` use `torch.load(..., weights_only=True)` through `safe_torch_load`. Arbitrary pickle objects are rejected. Files still require care because malformed or huge tensors can consume memory; only load files you trust not to exhaust resources.
 
-- local trainer checkpoints;
-- serialized datasets configured through `data.dataset`;
-- master `outer_state.pt`.
-
-Only load files from trusted local sources. A write-capable local attacker can craft a checkpoint that executes code during deserialization.
+Custom `Dataset` Python classes cannot be serialized into `data.dataset`; pass a Dataset object programmatically instead.
 
 #### Hub writer trust
 
@@ -768,7 +764,7 @@ DumbDiLoCo assumes a closed set of trusted repository writers. A collaborator wi
 - replace global model weights;
 - replace node deltas;
 - alter step metadata;
-- set `model_file` to another repository path;
+- point `model_file` at a different `global/*.safetensors` file;
 - overwrite the fixed global paths.
 
 There is no:
@@ -796,19 +792,19 @@ Never inspect or print credential files during diagnostics.
 
 #### Repository privacy
 
-The master requests `private=True` when creating a repository, but `exist_ok=True` does not verify that an existing same-name repository is private. Verify visibility explicitly.
+The master requests `private=True` and then verifies repository visibility through the Hub API. A pre-existing public repository is rejected before publishing model weights. Verify visibility in your organization settings as an additional control.
 
 #### Path trust
 
 - `node_id` is used in local and remote paths.
-- Explicit IDs are checked for `/`, `\\`, `.`, and `..` forms.
-- Environment-derived IDs are not revalidated.
-- `model_file` metadata is followed without an allow-list.
-- Checkpoint `latest.json` file names are joined to the checkpoint directory without strict filename-pattern validation.
+- Explicit IDs, config validation, and environment-derived IDs are checked for path separators and `.`/`..` forms.
+- Remote paths reject absolute paths, backslashes, NULs, and `..` segments.
+- `model_file` metadata is restricted to `global/*.safetensors`.
+- Checkpoint `latest.json` filenames must match `step_<digits>.pt` and resolve inside the checkpoint directory.
 
 #### Denial of service
 
-A malicious delta can use valid keys/shapes but extreme values. The master will average and apply it. Hub operations also have broad retries with no request timeout.
+A malicious delta can use valid keys and finite but extreme values. Non-finite deltas are rejected, but finite outliers are averaged without norm clipping or outlier rejection. Hub operations use broad retries with no explicit request timeout.
 
 ### Known correctness and design issues
 
@@ -869,14 +865,13 @@ The runtime always passes `model.vocab_size` to the loader, so a separately conf
 
 #### Configuration semantics
 
-Validation is intentionally shallow. It does not check model registration, data paths, hardware, or model/data compatibility. Boolean strings are coerced with `bool(...)`.
+Validation is intentionally shallow. It does not check model registration, data paths, hardware, or model/data compatibility. Quoted booleans and wrong scalar types are rejected rather than coerced.
 
 ### v2 limitations
 
 - Muon is a research-backed optimizer whose convergence and simplicity-bias
   trade-offs are not fully characterized.
-- Cautious masking observes the base optimizer's complete update, including
-  decoupled weight decay, when wrapped around a third-party optimizer.
+- Cautious masking observes the base optimizer's update; decoupled weight decay is applied separately and active entries are rescaled to the canonical cautious formula.
 - OOO backprop is opt-in, CUDA-only in its active path, and mutually exclusive
   with `torch.compile`.
 - Shape validation is advisory and does not guarantee a speedup.
@@ -884,6 +879,7 @@ Validation is intentionally shallow. It does not check model registration, data 
   scheduler API is shipped.
 - Async Hub uploads are bounded to one in-flight job and may be skipped.
 - Pending upload state increases checkpoint size by up to one model snapshot.
+- Muon and AdamW use separate learning rates only when `muon_lr`/`adamw_lr` are configured; otherwise both fall back to `lr`.
 
 ### Distributed correctness limitations
 
@@ -893,7 +889,7 @@ Weights and metadata are uploaded separately. Readers can observe mismatched ver
 
 #### Local processed-delta ledger is not remote
 
-A fresh master or a crash after remote publication but before local persistence can aggregate historical deltas again.
+A fresh master rebuilds its processed ledger from local state, but deltas whose `base_outer_step` is older than the current global are rejected as stale. An adopted remote step still relies on the published version boundary rather than a remote ledger.
 
 #### Multiple masters are unsupported
 
@@ -901,11 +897,11 @@ There is no leader election or distributed lock. Multiple masters overwrite the 
 
 #### Unbounded storage and bandwidth
 
-Remote delta files, local processed sets, per-version global caches, and downloaded-delta caches grow indefinitely. Every poll downloads all listed candidates to inspect headers before dedupe.
+Remote delta files, local processed sets, per-version global caches, and downloaded-delta caches grow indefinitely. Polls list and download candidate deltas before stale/identity filtering; stale files remain on the Hub.
 
-#### Delta cache collisions
+#### Delta cache keys
 
-The master cache uses only `delta_<step>.safetensors` basenames, so nodes with the same local step share a local path.
+Master delta downloads are cached under node-id/step paths, avoiding collisions between nodes that share a local step number.
 
 #### Broad retry policy
 
@@ -913,9 +909,7 @@ Authentication, 404, malformed request, and programming errors are retried like 
 
 #### Coordinator restart lifecycle
 
-A stopped v2 coordinator resets its started flag so a later `fit()` can start
-fresh background lanes. A request that outlives the bounded shutdown timeout
-remains a daemon-side resource warning.
+A stopped coordinator becomes restartable once its bounded worker threads exit. While an old worker is still alive after a shutdown timeout, `start()` is a no-op and does not spawn duplicate workers. A request that outlives the timeout remains a daemon-side resource warning.
 
 #### Resume baseline ordering
 
@@ -997,7 +991,7 @@ Speedtronic 2.0.0 does not provide:
 5. Grant write access only to trusted service accounts.
 6. Explicitly set unique node IDs.
 7. Protect state/cache directories with filesystem permissions.
-8. Avoid YAML tokens and unredacted validation output.
+8. Avoid YAML tokens and prefer `HF_TOKEN`/environment authentication even though `validate` redacts output.
 9. Version Hub repositories per experiment.
 10. Validate numerical behavior on target hardware before long runs.
 

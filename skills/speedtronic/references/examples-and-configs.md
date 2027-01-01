@@ -384,13 +384,7 @@ if __name__ == "__main__":
 | Accumulation | 2 microbatches per update |
 | Precision | FP32 |
 | Checkpoint | Every 5 steps |
-| Scheduler | Implicit default 1000-step cosine horizon |
-
-> **Warning** — Scheduler horizon
->
->
-> The run stops at 10 steps while the scheduler still has a 1000-step horizon. Add an explicit scheduler section to align the schedule.
->
+| Scheduler | 10-step cosine horizon (default synced to run target) |
 
 #### Run it
 

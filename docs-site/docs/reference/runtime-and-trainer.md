@@ -23,13 +23,9 @@ NumPy failures are ignored.
 
 ### `build_optimizer(model, config, device) -> torch.optim.Optimizer`
 
-Builds AdamW from `config.optimizer`:
+Builds the configured optimizer: plain AdamW, hybrid Muon/AdamW routing, or either wrapped with cautious update masking. AdamW owns every trainable parameter in `adamw` mode; Muon mode routes hidden 2-D linear matrices to Muon and leaves embeddings, heads, normalization weights, and biases on AdamW.
 
-```text
-lr, betas, eps, weight_decay
-```
-
-When `optimizer.fused` is null, `supports_fused_adamw(device)` probes CUDA. A forced fused value is also attempted. `TypeError`, `RuntimeError`, or `ValueError` during construction falls back to ordinary AdamW.
+When `optimizer.fused` is null, `supports_fused_adamw(device)` probes CUDA. A forced fused value is also attempted. `TypeError`, `RuntimeError`, `ValueError`, or `NotImplementedError` during construction falls back to ordinary AdamW. Cautious mode disables fused construction so the base update can be observed.
 
 ### `build_scheduler(optimizer, config) -> LambdaLR`
 

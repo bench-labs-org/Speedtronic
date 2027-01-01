@@ -155,16 +155,13 @@ model(
 - `input_ids` must be `(batch, sequence)`.
 - Sequence length cannot exceed `block_size`.
 - Labels must be same length or one shorter.
-- Same-length labels are shifted to `labels[:, 1:]`.
-- Logits are truncated to `[:, :-1]`.
+- Same-length labels are already aligned with the full logits (one next-token label per input position).
+- For `(batch, T-1)` labels, logits are truncated to `[:, :-1]`.
 - `-100` labels are ignored.
-- Empty/all-ignored labels produce a differentiable zero.
+- All-ignored labels produce a differentiable zero.
 
-> **Warning** — Current causal alignment
->
->
-> The built-in synthetic/text datasets return one next-token label per input position. Speedtronic 2.0 consumes that already-shifted contract without shifting the labels a second time. Custom models should follow the same convention.
->
+The built-in synthetic/text datasets use this next-token contract, so do not
+shift same-length labels again in a custom model.
 
 ### Compatibility aliases
 
@@ -432,10 +429,14 @@ class SmallCausalLM(nn.Module):
             return {"logits": logits}
 
         if labels.shape[1] == input_ids.shape[1]:
-            labels = labels[:, 1:]
+            aligned_logits = logits
+        elif labels.shape[1] == input_ids.shape[1] - 1:
+            aligned_logits = logits[:, :-1]
+        else:
+            raise ValueError("labels must match input length or be one token shorter")
 
         loss = F.cross_entropy(
-            logits[:, :-1].reshape(-1, logits.shape[-1]),
+            aligned_logits.reshape(-1, aligned_logits.shape[-1]),
             labels.reshape(-1),
             ignore_index=-100,
         )

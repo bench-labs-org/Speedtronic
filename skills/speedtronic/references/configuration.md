@@ -68,7 +68,7 @@ These fields are reference-transformer-oriented even though the trainer itself i
 | Field | Type | Default | Meaning and validation |
 |---|---|---:|---|
 | `text_path` | `str \| null` | `null` | UTF-8 text file; selected before serialized/synthetic data |
-| `dataset` | `str \| null` | `null` | Serialized dataset path in YAML; may hold a Dataset object programmatically |
+| `dataset` | `str \| null` | `null` | Serializable dataset path loaded with `weights_only=True`; pass Dataset objects programmatically |
 | `synthetic` | `bool` | `true` | Enables synthetic fallback |
 | `num_tokens` | `int` | `100000` | Positive; synthetic implementation uses it as **sample count** |
 | `vocab_size` | `int \| null` | `null` | Positive if explicit; aggregate normally fills from model |
@@ -100,15 +100,23 @@ config.data.accumulation_steps
 
 | Field | Type | Default | Meaning and validation |
 |---|---|---:|---|
-| `name` | `str` | `adamw` | Only `adamw` is supported |
-| `lr` | `float` | `0.0003` | Positive learning rate |
+| `name` | `str` | `adamw` | `adamw` or `muon` |
+| `lr` | `float` | `0.0003` | Positive base learning rate; used when branch-specific values are unset |
 | `betas` | `tuple[float, float]` | `(0.9, 0.95)` | Exactly two values in `[0, 1)` |
 | `eps` | `float` | `1e-8` | Positive Adam epsilon |
 | `weight_decay` | `float` | `0.1` | Non-negative |
 | `fused` | `bool \| null` | `null` | Auto-probe, force, or disable fused AdamW |
 | `grad_clip` | `float \| null` | `null` | Positive global gradient-norm limit |
+| `muon_plus` | `bool` | `false` | Enable Muon+ post-orthogonalization normalization (requires `name: muon`) |
+| `cautious` | `bool` | `false` | Enable cautious sign-aligned updates for either base optimizer |
+| `muon_lr` | `float \| null` | `null` | Positive; defaults to `lr` |
+| `adamw_lr` | `float \| null` | `null` | Positive; defaults to `lr` |
+| `muon_momentum` | `float` | `0.95` | Muon momentum in `[0, 1)` |
+| `muon_ns_steps` | `int` | `5` | Positive Newton–Schulz iterations |
+| `muon_norm_eps` | `float` | `1e-8` | Positive Muon+ normalization epsilon |
+| `muon_eps` | `float` | `1e-7` | Positive Newton–Schulz normalization epsilon |
 
-Fused construction is best-effort. Failure falls back to regular AdamW.
+When `name` is `muon`, hidden 2-D linear matrices route to Muon while embeddings, heads, normalization weights, biases, and other tensors remain on AdamW. `muon_plus` is valid only with `name: muon`. Fused AdamW construction is best-effort; failure falls back to regular AdamW. `cautious` disables the fused path so the base update can be observed and masked.
 
 ### `SchedulerConfig`
 
@@ -121,10 +129,10 @@ Fused construction is best-effort. Failure falls back to regular AdamW.
 
 The warmup factor is `(step + 1) / warmup_steps`, floored at `1e-8`. The cosine factor clamps progress to `[0, 1]`.
 
-> **Warning** — Schedule target mismatch
+> **Warning** — Schedule target behavior
 >
 >
-> `SchedulerConfig` rejects `max_steps <= 0`, making the aggregate branch that attempts to infer it from `run.max_steps` unreachable. If a Python config omits `scheduler.max_steps`, it remains 1000 even when `run.max_steps` is 10. The CLI `--max-steps` override updates both fields; direct Python overrides do not.
+> The historical default horizon is 1000. When `run.max_steps` or `data.max_steps` differs from that default, Speedtronic synchronizes the scheduler to the effective target so the schedule ends with training. Set an explicit non-default `scheduler.max_steps` when you need a different horizon. The CLI `--max-steps` override updates both runtime only when the scheduler still tracks the target; inspect the resolved config with `speedtronic validate`.
 >
 
 ### `PrecisionConfig`
@@ -152,7 +160,7 @@ Conflicting values such as `mode: fp32` and `dtype: bf16` are accepted; the expl
 | `keep_last` | `int \| null` | `3` | Positive retained count or `null` for unlimited |
 | `resume` | `bool` | `false` | Request local checkpoint loading during runtime construction |
 
-Saving happens only at exact interval boundaries. The trainer does not force a final checkpoint when the final step is off interval.
+Saving happens at exact interval boundaries, and the trainer forces one final checkpoint after a successful fit when the final step falls off interval.
 
 ### `LoggingConfig`
 
@@ -215,8 +223,8 @@ Top-level values pass through `bool(...)`; quoted strings such as `"false"` beco
 4. `data.vocab_size = model.vocab_size` when null.
 5. `data.seed = run.seed` when null.
 6. `logging.every_steps = run.log_every` when the former remains 1.
-7. Scheduler fallback that is only reachable for a non-positive value.
-8. `data.max_steps` scheduler adoption when the scheduler still has its default 1000 horizon.
+7. Scheduler horizon default synchronization to the effective run/data target.
+8. Type validation rejects quoted booleans and wrong scalar types instead of coercing them.
 9. If either gradient-checkpointing flag is true, set both root and model flags true.
 
 ### Top-level aliases

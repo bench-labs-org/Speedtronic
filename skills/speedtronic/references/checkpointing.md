@@ -19,7 +19,7 @@ The rename is atomic on one filesystem, but files and parent directories are not
 
 #### `atomic_json_dump(value, path)`
 
-Writes indented JSON to a PID-specific temporary path and calls `os.replace`. It has no explicit temporary-file cleanup `finally` block.
+Writes indented JSON to a unique PID/random temporary path, calls `os.replace`, and removes the temporary file in `finally`.
 
 ### `CheckpointManager`
 
@@ -71,7 +71,7 @@ A process crash after writing a checkpoint but before updating the pointer can l
 
 #### `load_latest()`
 
-Loads the selected file to CPU with `weights_only=False`, then verifies that the result is a dictionary. It does not try an older checkpoint if the newest is corrupt.
+Loads the selected file to CPU with safe `weights_only=True` loading, then verifies that the result is a dictionary. It does not try an older checkpoint if the newest is corrupt. The latest pointer must name a `step_<digits>.pt` file inside the checkpoint directory; otherwise it falls back to the highest matching file.
 
 #### `prune()`
 
@@ -140,11 +140,11 @@ Finite loaders restart iteration. `shuffle=False` can therefore repeat the begin
 
 ### Final-step behavior
 
-The trainer only checkpoints exact intervals. A run ending at step 3 with `every_steps=2` has no step-3 checkpoint. Resume returns to the most recent interval checkpoint and can repeat work after it.
+The trainer checkpoints at exact intervals and forces one final checkpoint after a successful fit if the final step falls off interval. A run ending at step 3 with `every_steps=2` keeps both the step-2 and step-3 checkpoints. A crash before the final save still resumes from the latest interval checkpoint.
 
 ### Coordinator state
 
-When distributed mode is active, the checkpoint embeds coordinator state. For DumbDiLoCo this includes local/global counters, baseline, unused pending-delta fields, and the complete master outer state when present.
+When distributed mode is active, the checkpoint embeds coordinator state. For DumbDiLoCo this includes local/global counters, baseline, one recoverable pending upload, and the complete master outer state when present.
 
 The checkpoint can therefore become large: it may contain the model, optimizer, baseline, global model, and momentum.
 
@@ -158,8 +158,7 @@ copy. Threads, queues, and locks are never serialized. See the
 
 ### Security
 
-
-`.pt` files are loaded with pickle-capable `torch.load(..., weights_only=False)`. Treat checkpoint directories, distributed state directories, and serialized dataset files as trusted local files. A write-capable local attacker can execute code through a crafted payload.
+Local checkpoints, master `outer_state.pt`, and `data.dataset` files are loaded with `torch.load(..., weights_only=True)`, so arbitrary pickle payloads are rejected. Files must still be treated as untrusted for resource-exhaustion reasons: a huge tensor or malformed structure can consume memory. `data.dataset` can contain only tensors and primitive containers; custom Dataset classes must be passed as Python objects. `latest.json` filenames are restricted to `step_<digits>.pt` inside the checkpoint directory.
 
 ### Operational recommendations
 
@@ -274,15 +273,15 @@ speedtronic train \
 
 The CLI updates both `run.max_steps` and `scheduler.max_steps` for each invocation.
 
-### Final-step gap
+### Final-step checkpoint
 
-Saving occurs only at exact multiples of `every_steps`. A final off-interval step is not automatically saved.
+Saving happens at multiples of `every_steps`, and the trainer forces one final checkpoint after a successful fit if the final step is off interval.
 
 | Final step | Interval | Latest saved |
 |---:|---:|---:|
-| 3 | 2 | 2 |
+| 3 | 2 | 3 |
 | 4 | 2 | 4 |
-| 5 | 2 | 4 |
+| 5 | 2 | 5 |
 
 ### Pointer behavior
 
@@ -309,14 +308,14 @@ import torch
 state = torch.load(
     "runs/resume-demo/checkpoints/step_000000000002.pt",
     map_location="cpu",
-    weights_only=False,
+    weights_only=True,
 )
 
 print(state.keys())
 print(state["step"], state["samples"], state["tokens"])
 ```
 
-Only inspect trusted files; `.pt` loading is pickle-capable.
+`weights_only=True` rejects arbitrary pickle objects. Malformed or huge tensors can still exhaust resources, so only inspect files you trust.
 
 ### Distributed checkpoints
 
@@ -334,9 +333,9 @@ This duplicates large tensors and increases checkpoint size and memory pressure.
 ### Resume limitations
 
 - DataLoader position is not exact.
-- Optimizer updates skipped by a GradScaler overflow still advance the trainer's global step.
-- The current coordinator resume ordering can install a fresh global model and then overwrite its baseline with checkpointed local state.
-- A worker restart discards partial inner-loop progress unless captured by a later successful global installation path.
+- Optimizer updates skipped by a GradScaler overflow emit `optimizer_step_skipped` and do not increment the global step, scheduler, or coordinator boundary.
+- Prepared coordinator state is applied before any remote refresh, and a worker resume checks for a newer global before starting local work.
+- A worker restart can restore one bounded pending upload, but not every uncommitted local optimizer step.
 - Current config/model compatibility is not validated.
 
 ### Recovery checklist

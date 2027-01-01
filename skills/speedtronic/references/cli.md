@@ -78,7 +78,7 @@ It does not:
 > **Caution** — Secret exposure
 >
 >
-> `validate` calls `to_dict()` and `to_yaml()` without secret redaction. A token placed under `distributed.token` can be printed. Prefer `HF_TOKEN`/SDK authentication and avoid validating a file that contains a secret.
+> `validate` serializes with `to_dict(redact_secrets=True)` and `to_yaml(redact_secrets=True)`, so a configured `distributed.token` is printed as `<redacted>`. Prefer `HF_TOKEN`/SDK authentication and avoid storing secrets in config files.
 >
 
 ### Exit behavior

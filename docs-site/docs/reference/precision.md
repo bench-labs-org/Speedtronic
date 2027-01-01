@@ -90,7 +90,7 @@ The trainer creates a new scaler on every `fit()` invocation, then restores defe
 
 Returns false on non-CUDA devices. On CUDA it constructs a zero-step fused AdamW optimizer with a one-element parameter and catches `TypeError`, `RuntimeError`, and `ValueError`.
 
-`build_optimizer()` currently builds the actual model on CPU and moves it later. A capability probe on a CUDA parameter can succeed while construction with CPU model parameters fails, causing an ordinary AdamW fallback.
+`build_runtime()` moves the model to the resolved device before constructing the optimizer. The fused probe therefore runs against the same device as the actual parameters; a failed construction still falls back to ordinary AdamW.
 
 ## Fused AdamW configuration
 

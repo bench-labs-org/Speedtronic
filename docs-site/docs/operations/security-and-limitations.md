@@ -9,15 +9,11 @@ description: Trust boundaries, unsafe deserialization, Hub writer risks, known c
 
 ## Security boundaries
 
-### Pickle-capable local files
+### Safe local loading
 
-The following paths use `torch.load(..., weights_only=False)` or equivalent pickle-capable loading:
+Local trainer checkpoints, serialized `data.dataset` files, and master `outer_state.pt` use `torch.load(..., weights_only=True)` through `safe_torch_load`. Arbitrary pickle objects are rejected. Files still require care because malformed or huge tensors can consume memory; only load files you trust not to exhaust resources.
 
-- local trainer checkpoints;
-- serialized datasets configured through `data.dataset`;
-- master `outer_state.pt`.
-
-Only load files from trusted local sources. A write-capable local attacker can craft a checkpoint that executes code during deserialization.
+Custom `Dataset` Python classes cannot be serialized into `data.dataset`; pass a Dataset object programmatically instead.
 
 ### Hub writer trust
 
@@ -26,7 +22,7 @@ DumbDiLoCo assumes a closed set of trusted repository writers. A collaborator wi
 - replace global model weights;
 - replace node deltas;
 - alter step metadata;
-- set `model_file` to another repository path;
+- point `model_file` at a different `global/*.safetensors` file;
 - overwrite the fixed global paths.
 
 There is no:
@@ -54,19 +50,19 @@ Never inspect or print credential files during diagnostics.
 
 ### Repository privacy
 
-The master requests `private=True` when creating a repository, but `exist_ok=True` does not verify that an existing same-name repository is private. Verify visibility explicitly.
+The master requests `private=True` and then verifies repository visibility through the Hub API. A pre-existing public repository is rejected before publishing model weights. Verify visibility in your organization settings as an additional control.
 
 ### Path trust
 
 - `node_id` is used in local and remote paths.
-- Explicit IDs are checked for `/`, `\\`, `.`, and `..` forms.
-- Environment-derived IDs are not revalidated.
-- `model_file` metadata is followed without an allow-list.
-- Checkpoint `latest.json` file names are joined to the checkpoint directory without strict filename-pattern validation.
+- Explicit IDs, config validation, and environment-derived IDs are checked for path separators and `.`/`..` forms.
+- Remote paths reject absolute paths, backslashes, NULs, and `..` segments.
+- `model_file` metadata is restricted to `global/*.safetensors`.
+- Checkpoint `latest.json` filenames must match `step_<digits>.pt` and resolve inside the checkpoint directory.
 
 ### Denial of service
 
-A malicious delta can use valid keys/shapes but extreme values. The master will average and apply it. Hub operations also have broad retries with no request timeout.
+A malicious delta can use valid keys and finite but extreme values. Non-finite deltas are rejected, but finite outliers are averaged without norm clipping or outlier rejection. Hub operations use broad retries with no explicit request timeout.
 
 ## Known correctness and design issues
 
@@ -127,14 +123,13 @@ The runtime always passes `model.vocab_size` to the loader, so a separately conf
 
 ### Configuration semantics
 
-Validation is intentionally shallow. It does not check model registration, data paths, hardware, or model/data compatibility. Boolean strings are coerced with `bool(...)`.
+Validation is intentionally shallow. It does not check model registration, data paths, hardware, or model/data compatibility. Quoted booleans and wrong scalar types are rejected rather than coerced.
 
 ## v2 limitations
 
 - Muon is a research-backed optimizer whose convergence and simplicity-bias
   trade-offs are not fully characterized.
-- Cautious masking observes the base optimizer's complete update, including
-  decoupled weight decay, when wrapped around a third-party optimizer.
+- Cautious masking observes the base optimizer's update; decoupled weight decay is applied separately and active entries are rescaled to the canonical cautious formula.
 - OOO backprop is opt-in, CUDA-only in its active path, and mutually exclusive
   with `torch.compile`.
 - Shape validation is advisory and does not guarantee a speedup.
@@ -142,6 +137,7 @@ Validation is intentionally shallow. It does not check model registration, data 
   scheduler API is shipped.
 - Async Hub uploads are bounded to one in-flight job and may be skipped.
 - Pending upload state increases checkpoint size by up to one model snapshot.
+- Muon and AdamW use separate learning rates only when `muon_lr`/`adamw_lr` are configured; otherwise both fall back to `lr`.
 
 ## Distributed correctness limitations
 
@@ -151,7 +147,7 @@ Weights and metadata are uploaded separately. Readers can observe mismatched ver
 
 ### Local processed-delta ledger is not remote
 
-A fresh master or a crash after remote publication but before local persistence can aggregate historical deltas again.
+A fresh master rebuilds its processed ledger from local state, but deltas whose `base_outer_step` is older than the current global are rejected as stale. An adopted remote step still relies on the published version boundary rather than a remote ledger.
 
 ### Multiple masters are unsupported
 
@@ -159,11 +155,11 @@ There is no leader election or distributed lock. Multiple masters overwrite the 
 
 ### Unbounded storage and bandwidth
 
-Remote delta files, local processed sets, per-version global caches, and downloaded-delta caches grow indefinitely. Every poll downloads all listed candidates to inspect headers before dedupe.
+Remote delta files, local processed sets, per-version global caches, and downloaded-delta caches grow indefinitely. Polls list and download candidate deltas before stale/identity filtering; stale files remain on the Hub.
 
-### Delta cache collisions
+### Delta cache keys
 
-The master cache uses only `delta_<step>.safetensors` basenames, so nodes with the same local step share a local path.
+Master delta downloads are cached under node-id/step paths, avoiding collisions between nodes that share a local step number.
 
 ### Broad retry policy
 
@@ -171,9 +167,7 @@ Authentication, 404, malformed request, and programming errors are retried like 
 
 ### Coordinator restart lifecycle
 
-A stopped v2 coordinator resets its started flag so a later `fit()` can start
-fresh background lanes. A request that outlives the bounded shutdown timeout
-remains a daemon-side resource warning.
+A stopped coordinator becomes restartable once its bounded worker threads exit. While an old worker is still alive after a shutdown timeout, `start()` is a no-op and does not spawn duplicate workers. A request that outlives the timeout remains a daemon-side resource warning.
 
 ### Resume baseline ordering
 
@@ -255,7 +249,7 @@ Speedtronic 2.0.0 does not provide:
 5. Grant write access only to trusted service accounts.
 6. Explicitly set unique node IDs.
 7. Protect state/cache directories with filesystem permissions.
-8. Avoid YAML tokens and unredacted validation output.
+8. Avoid YAML tokens and prefer `HF_TOKEN`/environment authentication even though `validate` redacts output.
 9. Version Hub repositories per experiment.
 10. Validate numerical behavior on target hardware before long runs.
 

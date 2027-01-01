@@ -105,11 +105,11 @@ loop.metadata_path
 
 Node and local step come from the path; base step comes from safetensors metadata.
 
-`processed_filenames` reconstructs only node/local paths and cannot distinguish different base-step metadata for the same file.
+`processed_filenames` reconstructs node/local paths and is used to pre-filter `_delta_candidates()` before download. The identity set also stores base-step metadata for exact dedupe.
 
 ## Candidate discovery
 
-`_delta_candidates()` calls `hub.delta_paths()`, accepts paths parsed as:
+`_delta_candidates()` calls `hub.delta_paths()`, skips filenames already in `processed_filenames`, accepts paths parsed as:
 
 ```text
 nodes/<node>/delta_<integer>.safetensors
@@ -122,50 +122,44 @@ and sorts them by node, local step, and full path.
 Downloads are cached under:
 
 ```text
-<state_dir>/cache/deltas/<basename>
+<state_dir>/cache/deltas/<node_id>/<basename>
 ```
 
-The basename omits the node ID, so two nodes with the same local step share a local path. Current code downloads immediately before reading, limiting immediate collision impact, but the cache is not safely node-namespaced.
+The node directory prevents collisions when multiple nodes share a local step number.
 
 ## One `sync_once()` round
 
-Under one outer lock:
+The round runs under a dedicated sync lock; network I/O happens outside the state lock:
 
-1. List and sort candidates.
-2. Download every candidate.
-3. Parse base outer step and construct identity.
-4. Skip already processed identities.
-5. Compute the expected floating/complex key set.
-6. Require exact delta key-set equality.
-7. Require matching shapes.
-8. Log and skip unreadable/corrupt/incompatible files.
-9. If no valid delta remains, emit an event and return.
-10. Average all valid deltas in FP32.
-11. Snapshot old global state, processed set, step, and momentum.
-12. Apply one Nesterov outer update.
-13. Increment outer step.
-14. Add valid identities to the processed set.
-15. Publish global state and metadata.
-16. Save local outer state.
-17. On publication/save failure, restore all in-memory snapshots and re-raise.
-18. Invoke `on_global_update` with a cloned full state.
-19. Emit `outer_step`.
+1. List candidate paths not already processed.
+2. Download candidates and parse `base_outer_step`.
+3. Reject stale deltas whose base step is not the current outer step; reject non-finite values.
+4. Require exact delta key-set equality and matching shapes.
+5. Keep only the latest local step per node for this round.
+6. Log and skip unreadable/corrupt/incompatible files.
+7. If no valid delta remains, emit an event and return.
+8. Average the round's node deltas in FP32.
+9. Build a candidate optimizer/global state on private copies.
+10. Publish candidate global weights and metadata to the Hub.
+11. Only after publication succeeds, commit candidate global state, step, momentum, and processed identities under the lock.
+12. Persist local outer state; a local persistence failure is logged but does not roll back the already-published round.
+13. Invoke `on_global_update` with a cloned full state and emit `outer_step`.
 
-The lock covers all network I/O, so snapshots from the training thread can block for a full round.
+`state_dict()` and checkpoints only observe committed rounds.
 
 ## Validation
 
 A delta is accepted when:
 
 - safetensors and metadata load;
+- `base_outer_step` equals the current outer step;
 - keys exactly match all floating/complex global-state keys;
-- each shape matches.
+- each shape matches;
+- every tensor is finite.
 
 The implementation does not validate:
 
-- NaN/infinity;
-- magnitude;
-- staleness against the current outer step;
+- magnitude/outlier norms;
 - path/header node identity agreement;
 - algorithm marker;
 - model/config hash;
@@ -175,23 +169,14 @@ The implementation does not validate:
 ## Average
 
 ```python
-average = sum(valid_deltas) / len(valid_deltas)
+average = sum(round_deltas) / len(round_deltas)
 ```
 
-Every delta has equal weight. There is no participant, sample, token, age, or quality weighting.
+Each node contributes at most one delta per round (the latest local step for that node). There is no participant, sample, token, age, or quality weighting.
 
-## In-process rollback
+## Candidate commit behavior
 
-If publishing or local persistence fails after in-memory mutation, the loop restores:
-
-```text
-global_state
-outer_step
-processed_deltas
-Nesterov momentum
-```
-
-The remote publication may already have succeeded before a later local failure, so the rollback cannot undo remote side effects.
+The outer loop does not mutate live state during publication. It builds a candidate optimizer and candidate global state on private copies, publishes, and swaps them in under the lock only after success. A failed publication leaves the live state unchanged and can be retried. A local persistence failure after a successful publication is logged; the committed remote round is not rolled back.
 
 ## Local master state
 
@@ -212,13 +197,11 @@ processed_deltas
 updated_at
 ```
 
-Both are written atomically through local temp-and-rename helpers. The JSON is diagnostic; the `.pt` file is authoritative.
+Both are written atomically through local temp-and-rename helpers. The JSON is diagnostic; the `.pt` file is authoritative and loads with `weights_only=True`. Invalid or non-finite local tensors are ignored during load.
 
 ## Remote recovery
 
-`adopt_global_state()` installs a complete remote state and outer step. It can reset momentum. It does not learn the remote processed-delta ledger or Nesterov momentum.
-
-A hard crash after remote publication but before local state persistence can cause the restarted master to aggregate already-published deltas again.
+`adopt_global_state()` installs a complete remote state and outer step. It can reset momentum. It does not import the remote processed-delta ledger; deltas with base steps older than the adopted step are rejected as stale.
 
 ## Snapshot API
 

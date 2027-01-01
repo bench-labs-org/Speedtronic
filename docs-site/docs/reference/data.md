@@ -93,7 +93,7 @@ The stream carries token IDs, not raw text. This is safe for the bundled byte to
 
 :::caution Iterable workers
 
-`TextFileTokenDataset` does not shard by DataLoader worker. With `num_workers > 1`, every worker can read the same file. Implement a worker-aware iterable dataset for parallel production text ingestion.
+`TextFileTokenDataset` assigns each DataLoader worker disjoint blocks by filtering on the worker identity. Each worker still reads and tokenizes the whole file to discover its blocks, so CPU tokenization scales with worker count. Use a pre-sharded or pre-tokenized dataset for large corpora.
 
 :::
 
@@ -143,7 +143,7 @@ build_dataloader(
 
 ### Dataset construction
 
-- Serialized datasets load through `torch.load(..., weights_only=False)` and must contain a PyTorch Dataset.
+- Serialized dataset paths load through `safe_torch_load` (`weights_only=True`) and must contain a safe `Dataset` value using primitives/tensors only. Custom Python `Dataset` classes cannot be pickled into this field; pass them as objects programmatically.
 - Synthetic data receives `block_size`, explicit/runtime `vocab_size`, and `data.seed`.
 
 ### Loader arguments

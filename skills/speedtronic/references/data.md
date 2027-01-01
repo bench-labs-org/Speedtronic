@@ -88,7 +88,7 @@ Tensor-like results are converted through `.tolist()`; every token is cast to `i
 > **Caution** — Iterable workers
 >
 >
-> `TextFileTokenDataset` does not shard by DataLoader worker. With `num_workers > 1`, every worker can read the same file. Implement a worker-aware iterable dataset for parallel production text ingestion.
+> `TextFileTokenDataset` assigns each DataLoader worker disjoint blocks by filtering on the worker identity. Each worker still reads and tokenizes the whole file to discover its blocks, so CPU tokenization scales with worker count. Use a pre-sharded or pre-tokenized dataset for large corpora.
 >
 
 ### `collate_causal(batch)`
@@ -137,7 +137,7 @@ build_dataloader(
 
 #### Dataset construction
 
-- Serialized datasets load through `torch.load(..., weights_only=False)` and must contain a PyTorch Dataset.
+- Serialized dataset paths load through `safe_torch_load` (`weights_only=True`) and must contain a safe `Dataset` value using primitives/tensors only. Custom Python `Dataset` classes cannot be pickled into this field; pass them as objects programmatically.
 - Synthetic data receives `block_size`, explicit/runtime `vocab_size`, and `data.seed`.
 
 #### Loader arguments
@@ -335,7 +335,7 @@ data:
   dataset: /trusted/path/dataset.pt
 ```
 
-The file must deserialize to a `Dataset` or `IterableDataset`. It is loaded with `weights_only=False`, so only load trusted files.
+The file loads with `weights_only=True`, so it can contain only safe tensors and primitives. Custom `Dataset` classes require Python pickle and are rejected; pass those as Python objects instead of a YAML path.
 
 ### Source-selection order
 

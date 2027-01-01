@@ -140,7 +140,7 @@ data:
   dataset: /trusted/path/dataset.pt
 ```
 
-The file must deserialize to a `Dataset` or `IterableDataset`. It is loaded with `weights_only=False`, so only load trusted files.
+The file loads with `weights_only=True`, so it can contain only safe tensors and primitives. Custom `Dataset` classes require Python pickle and are rejected; pass those as Python objects instead of a YAML path.
 
 ## Source-selection order
 
