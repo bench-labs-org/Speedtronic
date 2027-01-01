@@ -38,7 +38,7 @@ def test_text_dataset_shards_byte_ranges_across_workers(tmp_path: Path, monkeypa
 
     path = tmp_path / "lines.txt"
     lines = [f"line-{index:04d}-abcdefghij\n" for index in range(200)]
-    path.write_text("".join(lines), encoding="utf-8")
+    path.write_text("".join(lines), encoding="utf-8", newline="\n")
     calls: list[int] = []
 
     class CountingTokenizer:

@@ -31,7 +31,10 @@ def atomic_write_with(path: str | os.PathLike[str], writer: Callable[[BinaryIO],
     temporary = Path(temporary_name)
     try:
         try:
-            os.fchmod(descriptor, 0o600)
+            if hasattr(os, "fchmod"):
+                os.fchmod(descriptor, 0o600)
+            else:  # pragma: no cover - Windows has no fchmod
+                os.chmod(temporary, 0o600)
         except OSError:  # pragma: no cover - platform edge case
             pass
         with os.fdopen(descriptor, "wb") as handle:
