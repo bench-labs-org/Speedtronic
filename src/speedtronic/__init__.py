@@ -82,9 +82,10 @@ __all__ = [
     "DumbDiLoCo",
     "DumbDiLoCoCoordinator",
     "HubClient",
+    "__version__",
 ]
 
-__version__ = "3.0.0"
+from ._version import __version__
 
 
 def __getattr__(name: str):

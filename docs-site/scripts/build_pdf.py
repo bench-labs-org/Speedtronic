@@ -29,7 +29,6 @@ import time
 from datetime import date
 from pathlib import Path
 
-import tomllib
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,11 +41,39 @@ TITLE = "Speedtronic Documentation"
 
 
 def project_version() -> str:
-    metadata = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
-    return str(metadata["project"]["version"])
+    version_file = REPO / "src" / "speedtronic" / "_version.py"
+    match = re.search(
+        r'^__version__\s*=\s*["\']([^"\']+)["\']',
+        version_file.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if not match:
+        raise RuntimeError(f"could not read __version__ from {version_file}")
+    return match.group(1)
 
 
 VERSION = project_version()
+
+
+def docs_fingerprint() -> str:
+    """Return a stable hash of the documentation sources rendered into the PDF."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    paths = sorted((ROOT / "docs").rglob("*.md"))
+    sidebar = ROOT / "sidebars.js"
+    if sidebar.is_file():
+        paths.append(sidebar)
+    for path in paths:
+        relative = path.relative_to(ROOT).as_posix()
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()[:16]
+
+
+DOCS_HASH = docs_fingerprint()
 
 # Wait for this long for Mermaid to finish before capturing a page.
 MERMAID_TIMEOUT_MS = 20_000
@@ -404,7 +431,10 @@ def postprocess_pdf(
             "title": f"{TITLE} {VERSION}",
             "author": "BenchLabs",
             "subject": f"Speedtronic {VERSION} documentation",
-            "keywords": "Speedtronic, PyTorch, Muon, DumbDiLoCo, shapes, training",
+            "keywords": (
+                "Speedtronic, PyTorch, Muon, DumbDiLoCo, shapes, training, "
+                f"docs-sha256:{DOCS_HASH}"
+            ),
             "creator": "Speedtronic docs builder",
         }
     )

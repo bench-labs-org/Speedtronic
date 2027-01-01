@@ -101,15 +101,16 @@ speedtronic train --config configs/smoke.yaml --device cpu
 ## PDF documentation
 
 The full documentation is also available as a single print-ready PDF
-(Letter, ~257 pages, with a linked table of contents, running headers, page
-numbers, and rendered Mermaid diagrams):
+(Letter, with a linked table of contents, bookmarks, running headers, page
+numbers, tagged structure, and rendered Mermaid diagrams):
 
 ```text
 docs-site/static/pdf/speedtronic-documentation.pdf
 ```
 
-It is rebuilt from the Docusaurus site with a headless browser, so the PDF can
-never drift from the site content:
+It is rebuilt from the Docusaurus site with a headless browser. The PDF embeds
+a fingerprint of the documentation sources, and CI regenerates and validates
+the PDF so a stale or broken export fails the build:
 
 ```bash
 cd docs-site
@@ -129,12 +130,14 @@ The full documentation is also packaged as an
 ```text
 skills/speedtronic/
 ├── SKILL.md          # entry point, config/CLI/optimizer essentials
-└── references/       # 18 topic-focused reference files
+└── references/       # 16 topic-focused reference files
 ```
 
 `SKILL.md` stays small (progressive disclosure) and routes to `references/`
-for detail. Copy or symlink `skills/speedtronic` into your agent's skills
-directory, e.g. `.claude/skills/speedtronic/`, then validate it with:
+for detail. Reference files are generated from the canonical docs with
+`python docs-site/scripts/build_skill.py` (`--check` in CI). Copy or symlink
+`skills/speedtronic` into your agent's skills directory, e.g.
+`.claude/skills/speedtronic/`, then validate it with:
 
 ```bash
 pip install skills-ref

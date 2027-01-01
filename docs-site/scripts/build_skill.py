@@ -231,22 +231,68 @@ def port_page(page: str) -> str:
     return "\n".join(header) + body_text.strip() + "\n"
 
 
-def main() -> int:
-    REFS.mkdir(parents=True, exist_ok=True)
-    for stale in REFS.glob("*.md"):
-        if stale.name not in LAYOUT:
-            stale.unlink()
+def render_references() -> tuple[dict[str, str], int]:
+    rendered: dict[str, str] = {}
     lines_written = 0
     for ref, pages in LAYOUT.items():
         for page in pages:
             if not (DOCS / page).exists():
-                print(f"missing source page: {page}", file=sys.stderr)
-                return 1
+                raise FileNotFoundError(f"missing source page: {page}")
         body = "\n\n---\n\n".join(port_page(page) for page in pages)
         title = ref[:-3].replace("-", " ").title()
-        (REFS / ref).write_text(f"# {title}\n\n{body.rstrip()}\n", encoding="utf-8")
+        rendered[ref] = f"# {title}\n\n{body.rstrip()}\n"
         lines_written += len(body.splitlines())
-    print(f"wrote {len(LAYOUT)} reference files ({lines_written} lines)")
+    return rendered, lines_written
+
+
+def check_references() -> int:
+    rendered, _ = render_references()
+    existing = {path.name: path for path in REFS.glob("*.md")} if REFS.is_dir() else {}
+    problems: list[str] = []
+    for name, expected in rendered.items():
+        path = existing.get(name)
+        if path is None:
+            problems.append(f"missing reference: {name}")
+        elif path.read_text(encoding="utf-8") != expected:
+            problems.append(f"stale reference: {name}")
+    for name in sorted(set(existing) - set(rendered)):
+        problems.append(f"unexpected reference: {name}")
+    if problems:
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        print(
+            "Agent Skill references are out of date; run "
+            "python docs-site/scripts/build_skill.py",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"Agent Skill references are current ({len(rendered)} files)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args == ["--check"]:
+        try:
+            return check_references()
+        except FileNotFoundError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    if args:
+        print("usage: build_skill.py [--check]", file=sys.stderr)
+        return 2
+    try:
+        rendered, lines_written = render_references()
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    REFS.mkdir(parents=True, exist_ok=True)
+    for stale in REFS.glob("*.md"):
+        if stale.name not in rendered:
+            stale.unlink()
+    for name, content in rendered.items():
+        (REFS / name).write_text(content, encoding="utf-8")
+    print(f"wrote {len(rendered)} reference files ({lines_written} lines)")
     return 0
 
 

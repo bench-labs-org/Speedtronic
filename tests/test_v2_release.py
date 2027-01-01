@@ -14,10 +14,20 @@ from speedtronic.cli import main
 
 
 def test_version_is_synchronized():
+    import json
+
     root = Path(__file__).resolve().parents[1]
     metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     assert __version__ == "3.0.0"
-    assert metadata["project"]["version"] == __version__
+    assert "version" in metadata["project"]["dynamic"]
+    assert metadata["tool"]["setuptools"]["dynamic"]["version"] == {
+        "attr": "speedtronic._version.__version__"
+    }
+    package = json.loads((root / "docs-site" / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((root / "docs-site" / "package-lock.json").read_text(encoding="utf-8"))
+    assert package["version"] == __version__
+    assert lock["version"] == __version__
+    assert lock["packages"][""]["version"] == __version__
 
 
 def test_cli_init_writes_bundled_template(tmp_path):
