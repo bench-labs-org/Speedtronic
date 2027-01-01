@@ -244,3 +244,56 @@ def test_runtime_builds_reference_model(tmp_path):
     assert isinstance(trainer.model, nn.Module)
     result = trainer.fit()
     assert result.steps == 1
+
+
+def test_resume_matches_uninterrupted_training(tmp_path):
+    config = SpeedtronicConfig.from_dict(
+        {
+            "run": {"max_steps": 4, "device": "cpu", "output_dir": str(tmp_path)},
+            "model": {"vocab_size": 32, "max_seq_len": 8, "d_model": 16, "n_head": 4},
+            "data": {
+                "block_size": 8,
+                "micro_batch_size": 1,
+                "target_batch_size": 1,
+                "num_tokens": 64,
+                "shuffle": True,
+                "seed": 77,
+            },
+            "precision": {"mode": "fp32"},
+        }
+    )
+
+    def fresh_trainer(max_steps, manager=None):
+        torch.manual_seed(1234)
+        model = TinyLM()
+        optimizer = torch.optim.AdamW(model.parameters(), lr=1e-2)
+        scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: 1.0 - step * 0.05)
+        trainer = Trainer(
+            model,
+            optimizer,
+            build_dataloader(config.data, pin_memory_device=False),
+            device="cpu",
+            config=config,
+            scheduler=scheduler,
+            checkpoint_manager=manager,
+            max_steps=max_steps,
+        )
+        return model, trainer
+
+    continuous_model, continuous = fresh_trainer(4)
+    continuous_result = continuous.fit()
+
+    manager = CheckpointManager(tmp_path / "checkpoints", every_steps=2)
+    first_model, first = fresh_trainer(2, manager)
+    first.fit()
+    state = manager.load_latest()
+    assert state is not None
+    resumed_model, resumed = fresh_trainer(4, manager)
+    resumed.resume(state)
+    resumed_result = resumed.fit()
+    assert resumed_result.steps == 4
+    assert resumed_result.final_loss == pytest.approx(
+        continuous_result.final_loss, rel=1e-6, abs=1e-7
+    )
+    for key, value in continuous_model.state_dict().items():
+        assert torch.allclose(resumed_model.state_dict()[key], value, atol=1e-7), key

@@ -47,6 +47,9 @@ Changelog = "https://github.com/bench-labs-org/Speedtronic/blob/main/CHANGELOG.m
 [project.optional-dependencies]
 dev = [
   "pytest>=8.0,<10",
+  "pytest-cov>=5,<8",
+  "pytest-timeout>=2.3,<3",
+  "pytest-randomly>=3.15,<6",
   "ruff>=0.9,<1",
 ]
 docs = [
@@ -86,7 +89,10 @@ speedtronic = ["templates/*.yaml"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-addopts = "-ra"
+addopts = "-ra --strict-markers --timeout=60"
+markers = [
+  "cuda: tests that require an available CUDA device",
+]
 
 [tool.ruff]
 line-length = 100

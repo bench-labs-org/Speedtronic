@@ -339,3 +339,83 @@ def test_async_delta_failure_keeps_baseline_for_cumulative_retry(tmp_path):
         assert all(torch.equal(before[key], value) for key, value in coordinator._baseline.items())
     finally:
         coordinator.stop()
+
+
+def test_poll_interval_uses_fake_clock_without_sleep(tmp_path, monkeypatch):
+    import speedtronic.distributed.diloco as diloco_module
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(diloco_module.time, "monotonic", lambda: clock["now"])
+
+    class CountingHub:
+        def __init__(self):
+            self.metadata_calls = 0
+
+        def global_metadata(self):
+            self.metadata_calls += 1
+            return None
+
+    hub = CountingHub()
+    model = nn.Linear(2, 2)
+    coordinator = DumbDiLoCoCoordinator(
+        DistributedConfig(
+            enabled=True,
+            node_id="node-a",
+            role="worker",
+            repo_id="org/run",
+            inner_steps=4,
+            async_delta_upload=False,
+            async_global_poll=False,
+            poll_interval=10.0,
+        ),
+        model,
+        hub=hub,
+        state_dir=tmp_path,
+    )
+    coordinator.start()
+    try:
+        hub.metadata_calls = 0
+        coordinator._last_poll = clock["now"]
+        assert coordinator._maybe_poll_global(force=False) is False
+        assert hub.metadata_calls == 0
+        clock["now"] += 9.9
+        assert coordinator._maybe_poll_global(force=False) is False
+        assert hub.metadata_calls == 0
+        clock["now"] += 0.2
+        assert coordinator._maybe_poll_global(force=False) is False
+        assert hub.metadata_calls == 1
+        # A forced boundary poll ignores the interval without waiting.
+        clock["now"] += 0.01
+        assert coordinator._maybe_poll_global(force=True) is False
+        assert hub.metadata_calls == 2
+    finally:
+        coordinator.stop()
+
+
+def test_candidate_install_is_deterministic_without_background_thread(tmp_path):
+    model = nn.Linear(2, 2)
+    replacement = {key: torch.full_like(value, 7.0) for key, value in model.state_dict().items()}
+    hub = PollHub(replacement)
+    coordinator = DumbDiLoCoCoordinator(
+        DistributedConfig(
+            enabled=True,
+            node_id="node-a",
+            role="worker",
+            repo_id="org/run",
+            inner_steps=4,
+            async_delta_upload=False,
+            async_global_poll=False,
+        ),
+        model,
+        hub=hub,
+        state_dir=tmp_path,
+    )
+    coordinator.start()
+    try:
+        coordinator._global_candidate = GlobalCandidate(1, replacement)
+        assert coordinator.after_optimizer_step(model, 1) is True
+        assert coordinator._last_global_step == 1
+        assert torch.equal(model.weight, replacement["weight"])
+        assert coordinator.after_optimizer_step(model, 2) is False
+    finally:
+        coordinator.stop()

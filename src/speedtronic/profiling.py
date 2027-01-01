@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol, TextIO
@@ -46,7 +47,7 @@ class MetricLogger:
     hooks: list[Hook] | None = None
 
     def __post_init__(self) -> None:
-        self._logger = logging.getLogger(f"speedtronic.metrics.{id(self)}")
+        self._logger = logging.getLogger(f"speedtronic.metrics.{uuid.uuid4().hex}")
         self._logger.setLevel(getattr(logging, self.level.upper(), logging.INFO))
         self._logger.propagate = False
         if not any(getattr(handler, "_speedtronic", False) for handler in self._logger.handlers):

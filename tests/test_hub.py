@@ -199,3 +199,80 @@ def test_master_commits_after_publish_and_retries_cleanly(tmp_path: Path, monkey
     assert loop.sync_once() == 1
     assert loop.outer_step == 1
     assert len(loop.processed_deltas) == 1
+
+
+def test_hub_retry_uses_deterministic_backoff_and_skips_permanent_errors(tmp_path: Path):
+    from speedtronic.distributed.hub import HubUnavailable
+
+    delays: list[float] = []
+    attempts = {"count": 0}
+
+    class TransientApi:
+        def repo_info(self, *args, **kwargs):
+            attempts["count"] += 1
+            if attempts["count"] < 3:
+                raise OSError("temporary")
+            return SimpleNamespace(private=True)
+
+    hub = HubClient(
+        "org/run",
+        api=TransientApi(),
+        cache_dir=tmp_path / "cache",
+        retry_initial=0.5,
+        retry_max=1.5,
+        retry_attempts=5,
+        sleeper=delays.append,
+    )
+    hub.verify_private_repo()
+    assert attempts["count"] == 3
+    assert delays == [0.5, 1.0]
+
+    class PermanentError(Exception):
+        status_code = 403
+
+    permanent_delays: list[float] = []
+
+    class PermanentApi:
+        calls = 0
+
+        def repo_info(self, *args, **kwargs):
+            PermanentApi.calls += 1
+            raise PermanentError("forbidden")
+
+    hub_permanent = HubClient(
+        "org/run",
+        api=PermanentApi(),
+        cache_dir=tmp_path / "cache2",
+        retry_initial=0.5,
+        retry_attempts=5,
+        sleeper=permanent_delays.append,
+    )
+    with pytest.raises(HubUnavailable) as exc:
+        hub_permanent.verify_private_repo()
+    assert exc.value.permanent is True
+    assert PermanentApi.calls == 1
+    assert permanent_delays == []
+
+
+def test_hub_transient_retry_exhaustion_raises_unavailable(tmp_path: Path):
+    from speedtronic.distributed.hub import HubUnavailable
+
+    delays: list[float] = []
+
+    class AlwaysDownApi:
+        def repo_info(self, *args, **kwargs):
+            raise OSError("down")
+
+    hub = HubClient(
+        "org/run",
+        api=AlwaysDownApi(),
+        cache_dir=tmp_path / "cache",
+        retry_initial=1.0,
+        retry_max=2.0,
+        retry_attempts=3,
+        sleeper=delays.append,
+    )
+    with pytest.raises(HubUnavailable) as exc:
+        hub.verify_private_repo()
+    assert exc.value.permanent is False
+    assert delays == [1.0, 2.0]
