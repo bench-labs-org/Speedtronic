@@ -103,6 +103,7 @@ class MasterOuterLoop:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._lock = threading.RLock()
+        self._sync_lock = threading.Lock()
         self._load_local_state()
 
     @property
@@ -166,7 +167,10 @@ class MasterOuterLoop:
 
     def _delta_candidates(self) -> list[tuple[str, int, int, str]]:
         candidates: list[tuple[str, int, int, str]] = []
+        processed_filenames = self.processed_filenames
         for path in self.hub.delta_paths():
+            if path in processed_filenames:
+                continue
             parsed = parse_delta_path(path)
             if parsed is None:
                 continue
@@ -175,12 +179,15 @@ class MasterOuterLoop:
             # provisional key until the file is downloaded; duplicate names
             # from a restart are then conservatively considered once per name.
             candidates.append((node_id, local_step, -1, path))
-        # Files with known metadata are filtered after loading.  Sorting makes
-        # rounds deterministic and simplifies tests.
         return sorted(candidates, key=lambda item: (item[0], item[1], item[3]))
 
     def _download_delta(self, path: str) -> tuple[dict[str, torch.Tensor], dict[str, str]]:
-        local = self.state_dir / "cache" / "deltas" / Path(path).name
+        parts = Path(path).parts
+        safe = parts[-2:] if len(parts) >= 2 else (Path(path).name,)
+        local = self.state_dir / "cache" / "deltas" / Path(*safe)
+        if ".." in safe or Path(*safe).is_absolute():
+            safe = (Path(path).name,)
+            local = self.state_dir / "cache" / "deltas" / Path(*safe)
         local.parent.mkdir(parents=True, exist_ok=True)
         downloaded = self.hub.download(path, local)
         return load_delta(downloaded)
@@ -188,13 +195,18 @@ class MasterOuterLoop:
     def sync_once(self) -> int:
         """Run one outer round and return the resulting outer step.
 
-        Hub listing and downloads happen outside the state lock.  Only the
-        short in-memory commit and local-state write are serialized, so a
-        training-thread checkpoint never waits for a network round trip.
+        Hub listing and downloads happen outside the state lock.  The candidate
+        state is built on private copies, published, and only then committed,
+        so checkpoints can never observe an unpublished round.
         """
 
+        with self._sync_lock:
+            return self._sync_once()
+
+    def _sync_once(self) -> int:
         with self._lock:
             processed = set(self.processed_deltas)
+            current_step = self.outer_step
             expected = {
                 key
                 for key, value in self.global_state.items()
@@ -203,67 +215,97 @@ class MasterOuterLoop:
             shapes = {key: tuple(value.shape) for key, value in self.global_state.items()}
 
         candidates = self._delta_candidates()
-        valid: list[tuple[tuple[str, int, int], dict[str, torch.Tensor], str]] = []
+        latest_by_node: dict[
+            str, tuple[int, tuple[str, int, int], dict[str, torch.Tensor], str]
+        ] = {}
+        stale = 0
         for node_id, local_step, _provisional, path in candidates:
             try:
                 delta, metadata = self._download_delta(path)
                 base_step = int(metadata.get("base_outer_step", -1))
+                if base_step != current_step:
+                    # Deltas computed against an older global are stale.  They
+                    # must not be averaged into the current round.
+                    stale += 1
+                    self.logger.warning(
+                        "skipping stale delta %s: base_outer_step=%s current=%s",
+                        path,
+                        base_step,
+                        current_step,
+                    )
+                    continue
                 identity = (node_id, local_step, base_step)
                 if identity in processed:
                     continue
-                # Validate shape/key compatibility before aggregation.
                 if set(delta) != expected:
                     raise ValueError("delta keys do not match floating-point global state")
                 for key, value in delta.items():
                     if tuple(value.shape) != shapes[key]:
                         raise ValueError(f"shape mismatch for {key}")
-                valid.append((identity, delta, path))
+                    if not torch.isfinite(value).all():
+                        raise ValueError(f"non-finite values in delta key {key}")
+                previous = latest_by_node.get(node_id)
+                if previous is None or local_step > previous[0]:
+                    latest_by_node[node_id] = (local_step, identity, delta, path)
             except Exception as exc:
                 self.logger.warning("skipping unreadable delta %s: %s", path, exc)
+        valid = [latest_by_node[node] for node in sorted(latest_by_node)]
         if not valid:
+            self.logger.debug(
+                "outer round found %s candidates and %s stale deltas",
+                len(candidates),
+                stale,
+            )
             self._emit_outer_event(len(candidates), 0)
             with self._lock:
                 return self.outer_step
 
-        # Do not include a provisional -1 identity in the final state.
-        average = average_deltas([item[1] for item in valid])
+        average = average_deltas([item[2] for item in valid])
         with self._lock:
-            old_step = self.outer_step
-            old_processed = set(self.processed_deltas)
-            old_global = {key: value.clone() for key, value in self.global_state.items()}
-            old_momentum = self.optimizer.state_dict()
-            self.optimizer.step(self.global_state, average)
-            self.outer_step += 1
-            self.processed_deltas.update(item[0] for item in valid)
+            if self.outer_step != current_step:
+                # Another actor advanced/changed the state while we downloaded.
+                # Do not publish a candidate based on stale inputs.
+                return self.outer_step
             candidate_global = {key: value.clone() for key, value in self.global_state.items()}
-            candidate_step = self.outer_step
+            candidate_optimizer = NesterovOuterOptimizer(
+                candidate_global, self.outer_lr, self.outer_momentum
+            )
+            candidate_optimizer.load_state_dict(self.optimizer.state_dict())
+            candidate_optimizer.step(candidate_global, average)
+            candidate_step = current_step + 1
+            candidate_processed = processed | {item[1] for item in valid}
 
+        publish_candidate = {key: value.clone() for key, value in candidate_global.items()}
         try:
-            # Network I/O is intentionally outside self._lock.
             self.hub.publish_global(
-                candidate_global,
+                publish_candidate,
                 outer_step=candidate_step,
                 work_dir=self.state_dir / "outgoing",
                 metadata_extra={"algorithm": "dumb_diloco", "optimizer": "nesterov_sgd"},
             )
         except Exception:
-            # Do not mark a failed publication as processed.  Restore the
-            # complete outer state so a retry applies the delta exactly once.
-            with self._lock:
-                self.global_state = old_global
-                self.outer_step = old_step
-                self.processed_deltas = old_processed
-                self.optimizer.load_state_dict(old_momentum)
+            # Nothing was committed before publication, so the live state is
+            # still exactly the previous round and can be retried safely.
             raise
-        try:
-            with self._lock:
+
+        with self._lock:
+            self.global_state = candidate_global
+            self.outer_step = candidate_step
+            self.processed_deltas = candidate_processed
+            self.optimizer = candidate_optimizer
+            try:
                 self._save_local_state()
-        except Exception as exc:
-            # Publication already succeeded; rolling back here would reapply
-            # the same deltas on the next round and diverge from the Hub.
-            self.logger.warning("published global but could not persist local outer state: %s", exc)
+            except Exception as exc:
+                # Publication already succeeded; rolling back would replay
+                # deltas and diverge from the Hub.
+                self.logger.warning(
+                    "published global but could not persist local outer state: %s", exc
+                )
         if self.on_global_update is not None:
-            self.on_global_update(candidate_global, candidate_step)
+            self.on_global_update(
+                {key: value.clone() for key, value in candidate_global.items()},
+                candidate_step,
+            )
         self._emit_outer_event(len(candidates), len(valid))
         return candidate_step
 
@@ -307,9 +349,14 @@ class MasterOuterLoop:
         with self._lock:
             return self.outer_step, {key: value.clone() for key, value in self.global_state.items()}
 
+    @property
+    def is_alive(self) -> bool:
+        thread = self._thread
+        return bool(thread is not None and thread.is_alive())
+
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
-            return
+            raise RuntimeError("previous DumbDiLoCo outer worker is still running")
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._run, name="speedtronic-diloco-master", daemon=True
@@ -329,6 +376,9 @@ class MasterOuterLoop:
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=max(1.0, min(self.poll_interval, 10.0)))
+            if thread.is_alive():
+                self.logger.warning("DumbDiLoCo outer worker did not stop within the timeout")
+                return
         self._thread = None
 
     def state_dict(self) -> dict[str, Any]:

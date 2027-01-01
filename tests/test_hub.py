@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 
 import torch
@@ -64,3 +65,92 @@ def test_master_skips_corrupt_delta_and_persists_processed_set(tmp_path: Path):
     )
     assert loop.sync_once() == 0
     assert (tmp_path / "state" / "outer_state.pt").exists() is False
+
+
+def test_hub_cache_is_scoped_per_repository(tmp_path: Path):
+    api_a = FakeApi()
+    hub_a = HubClient("org/run-a", api=api_a, cache_dir=tmp_path / "cache", retry_attempts=1)
+    hub_a.publish_global({"weight": torch.ones(1)}, outer_step=7, work_dir=tmp_path / "out-a")
+    api_b = FakeApi()
+    hub_b = HubClient("org/run-b", api=api_b, cache_dir=tmp_path / "cache", retry_attempts=1)
+    assert hub_b.global_metadata() is None
+
+
+def test_master_ignores_stale_and_duplicate_node_deltas(tmp_path: Path):
+    api = FakeApi()
+    hub = HubClient("org/run", api=api, cache_dir=tmp_path / "cache", retry_attempts=1)
+    hub.publish_global({"w": torch.zeros(2)}, outer_step=1, work_dir=tmp_path / "out")
+    hub.upload_delta(
+        {"w": torch.tensor([1.0, 1.0])},
+        node_id="a",
+        local_step=1,
+        base_outer_step=0,
+        work_dir=tmp_path / "out",
+    )
+    loop = MasterOuterLoop(
+        hub,
+        {"w": torch.zeros(2)},
+        node_state_dir=tmp_path / "state",
+        outer_lr=0.1,
+        outer_momentum=0.9,
+    )
+    loop.outer_step = 1
+    assert loop.sync_once() == 1
+    assert torch.equal(loop.global_state["w"], torch.zeros(2))
+
+
+def test_master_commits_after_publish_and_retries_cleanly(tmp_path: Path, monkeypatch):
+    api = FakeApi()
+    hub = HubClient("org/run", api=api, cache_dir=tmp_path / "cache", retry_attempts=1)
+    hub.publish_global({"w": torch.zeros(2)}, outer_step=0, work_dir=tmp_path / "out")
+    hub.upload_delta(
+        {"w": torch.tensor([1.0, 2.0])},
+        node_id="a",
+        local_step=1,
+        base_outer_step=0,
+        work_dir=tmp_path / "out",
+    )
+    loop = MasterOuterLoop(
+        hub,
+        {"w": torch.zeros(2)},
+        node_state_dir=tmp_path / "state",
+        outer_lr=0.1,
+        outer_momentum=0.9,
+    )
+    real_publish = hub.publish_global
+    entered = threading.Event()
+    release = threading.Event()
+    state = {"fail": True}
+
+    def blocking_publish(*args, **kwargs):
+        entered.set()
+        release.wait(timeout=5)
+        if state["fail"]:
+            raise RuntimeError("publish failed")
+        return real_publish(*args, **kwargs)
+
+    monkeypatch.setattr(hub, "publish_global", blocking_publish)
+    errors = []
+
+    def run():
+        try:
+            loop.sync_once()
+        except Exception as exc:  # noqa: BLE001 - asserted below
+            errors.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert entered.wait(timeout=2)
+    # A checkpoint taken while publication is in flight must not see the round.
+    assert loop.state_dict()["outer_step"] == 0
+    release.set()
+    thread.join(timeout=5)
+    assert errors and "publish failed" in str(errors[0])
+    assert loop.outer_step == 0
+    assert loop.processed_deltas == set()
+    assert torch.equal(loop.global_state["w"], torch.zeros(2))
+
+    state["fail"] = False
+    assert loop.sync_once() == 1
+    assert loop.outer_step == 1
+    assert len(loop.processed_deltas) == 1

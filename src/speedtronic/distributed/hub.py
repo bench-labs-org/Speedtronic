@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -44,6 +47,24 @@ class GlobalMetadata:
         }
 
 
+def _repo_cache_key(repo_id: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", repo_id).strip("._-")[:80] or "repo"
+    digest = hashlib.sha256(repo_id.encode("utf-8")).hexdigest()[:12]
+    return f"{slug}-{digest}"
+
+
+def _safe_remote_path(remote_path: str) -> str:
+    path = Path(str(remote_path))
+    if (
+        path.is_absolute()
+        or ".." in path.parts
+        or "\\" in str(remote_path)
+        or "\x00" in str(remote_path)
+    ):
+        raise HubError(f"unsafe remote path: {remote_path!r}")
+    return path.as_posix()
+
+
 class HubClient:
     """A small retrying wrapper around ``huggingface_hub``.
 
@@ -68,8 +89,9 @@ class HubClient:
             raise ValueError("repo_id is required")
         self.repo_id = repo_id
         self.token = token
-        self.cache_dir = Path(cache_dir or Path.home() / ".cache" / "speedtronic" / "hub")
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_root = Path(cache_dir or Path.home() / ".cache" / "speedtronic" / "hub")
+        self.cache_dir = cache_root / _repo_cache_key(repo_id)
+        self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.retry_initial = retry_initial
         self.retry_max = retry_max
         self.retry_attempts = retry_attempts
@@ -144,6 +166,7 @@ class HubClient:
         return remote_path in set(self.list_files())
 
     def upload(self, local_path: str | os.PathLike[str], remote_path: str) -> Any:
+        remote_path = _safe_remote_path(remote_path)
         local_path = Path(local_path)
         if not local_path.exists():
             raise FileNotFoundError(local_path)
@@ -168,6 +191,7 @@ class HubClient:
         return self._retry(f"upload {remote_path}", operation)
 
     def download(self, remote_path: str, local_path: str | os.PathLike[str] | None = None) -> Path:
+        remote_path = _safe_remote_path(remote_path)
         destination = (
             Path(local_path)
             if local_path is not None
@@ -217,6 +241,7 @@ class HubClient:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
     def read_json(self, remote_path: str, *, default: Any = None) -> Any:
+        remote_path = _safe_remote_path(remote_path)
         if not self.file_exists(remote_path):
             return default
         local = self.cache_dir / "json" / remote_path
@@ -224,11 +249,17 @@ class HubClient:
         return json.loads(local.read_text(encoding="utf-8"))
 
     def write_json(self, remote_path: str, value: Any) -> None:
+        remote_path = _safe_remote_path(remote_path)
         local = self.cache_dir / "outgoing" / remote_path
         local.parent.mkdir(parents=True, exist_ok=True)
-        temporary = local.with_suffix(local.suffix + ".tmp")
-        temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, local)
+        temporary = local.with_name(f".{local.name}.tmp-{os.getpid()}-{uuid.uuid4().hex}")
+        try:
+            temporary.write_text(
+                json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            os.replace(temporary, local)
+        finally:
+            temporary.unlink(missing_ok=True)
         self.upload(local, remote_path)
         cached = self.cache_dir / "json" / remote_path
         cached.parent.mkdir(parents=True, exist_ok=True)
@@ -243,10 +274,9 @@ class HubClient:
                 raise
             value = json.loads(cached.read_text(encoding="utf-8"))
         if value is None:
-            cached = self.cache_dir / "json" / "global" / "step_count.json"
-            if not cached.exists():
-                return None
-            value = json.loads(cached.read_text(encoding="utf-8"))
+            # A successful remote lookup that found no metadata must not fall
+            # back to a stale local file from an earlier run/repo.
+            return None
         return GlobalMetadata.from_dict(value)
 
     def download_global(

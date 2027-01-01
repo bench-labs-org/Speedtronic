@@ -158,9 +158,11 @@ class DumbDiLoCoCoordinator:
 
     def _start_io_workers(self) -> None:
         if self.async_delta_upload:
-            self._upload_stop.clear()
+            stop_event = threading.Event()
+            self._upload_stop = stop_event
             self._upload_thread = threading.Thread(
                 target=self._upload_worker,
+                args=(stop_event,),
                 name="speedtronic-diloco-upload",
                 daemon=True,
             )
@@ -176,18 +178,37 @@ class DumbDiLoCoCoordinator:
                     self._pending_delta_step = None
                     self._upload_busy = False
         if self.async_global_poll and self.role == "worker":
-            self._poll_stop.clear()
+            stop_event = threading.Event()
+            self._poll_stop = stop_event
+            self._poll_busy = False
             self._poll_thread = threading.Thread(
                 target=self._poll_worker,
+                args=(stop_event,),
                 name="speedtronic-diloco-poll",
                 daemon=True,
             )
             self._poll_thread.start()
 
+    def _live_workers(self) -> list[threading.Thread]:
+        threads = [self._upload_thread, self._poll_thread]
+        outer_thread = getattr(self._outer_loop, "_thread", None)
+        if outer_thread is not None:
+            threads.append(outer_thread)
+        return [thread for thread in threads if thread is not None and thread.is_alive()]
+
+    def _check_no_live_workers(self) -> None:
+        live = self._live_workers()
+        if live:
+            raise RuntimeError("cannot restart DumbDiLoCo while a previous worker is still running")
+
     def start(self) -> None:
         with self._lock:
             if self._started:
-                return
+                if self._stopped and not self._live_workers():
+                    self._started = False
+                else:
+                    return
+            self._check_no_live_workers()
             self._stopped = False
             self._accepting_uploads = True
             if self.role == "master":
@@ -238,8 +259,13 @@ class DumbDiLoCoCoordinator:
         try:
             remote_metadata = self.hub.global_metadata()
         except Exception as exc:
-            remote_metadata = None
-            self.logger.warning("master could not read global metadata: %s", exc)
+            # A failed metadata read is not the same as an absent repository.
+            # Refuse to bootstrap, because publishing step 0 here could erase
+            # a newer remote global after a transient outage.
+            self.logger.error("master could not read global metadata: %s", exc)
+            raise RuntimeError(
+                "master startup could not verify the remote global state; refusing to bootstrap"
+            ) from exc
         if self._outer_loop.outer_step > 0 and (
             remote_metadata is None or remote_metadata.outer_step <= self._outer_loop.outer_step
         ):
@@ -278,9 +304,17 @@ class DumbDiLoCoCoordinator:
 
     def _start_worker(self) -> None:
         if self._prepared_state is not None:
-            # Preserve the checkpointed model/baseline pair; a newer global is
-            # fetched asynchronously after the first optimizer boundary.
+            # Restore the checkpointed baseline/pending job, then still check
+            # for a newer published global before starting fresh local work.
             self._apply_prepared_state()
+            try:
+                metadata = self.hub.global_metadata()
+                if metadata is not None and metadata.outer_step > self._last_global_step:
+                    self._refresh_from_hub(metadata)
+            except Exception as exc:
+                self.logger.warning(
+                    "worker resume could not refresh the latest global; continuing: %s", exc
+                )
             return
         try:
             metadata = self.hub.global_metadata()
@@ -384,8 +418,8 @@ class DumbDiLoCoCoordinator:
             return False
         return True
 
-    def _poll_worker(self) -> None:
-        while not self._poll_stop.is_set() or not self._poll_queue.empty():
+    def _poll_worker(self, stop_event: threading.Event) -> None:
+        while not stop_event.is_set() or not self._poll_queue.empty():
             try:
                 self._poll_queue.get(timeout=0.1)
             except queue.Empty:
@@ -396,9 +430,10 @@ class DumbDiLoCoCoordinator:
                 self.logger.warning("async global poll failed: %s", exc)
                 candidate = None
             with self._lock:
-                self._poll_busy = False
-                if candidate is not None:
-                    self._global_candidate = candidate
+                if self._poll_thread is threading.current_thread():
+                    self._poll_busy = False
+                    if candidate is not None:
+                        self._global_candidate = candidate
             self._poll_queue.task_done()
 
     def _consume_async_poll(self) -> None:
@@ -458,9 +493,7 @@ class DumbDiLoCoCoordinator:
             return False
         with self._lock:
             self._last_uploaded_step = step
-            if generation == self._baseline_generation:
-                self._baseline = current
-            else:
+            if generation != self._baseline_generation:
                 self._emit_event(
                     "delta_upload_stale",
                     {"step": step, "generation": generation},
@@ -527,8 +560,8 @@ class DumbDiLoCoCoordinator:
         )
         return True
 
-    def _upload_worker(self) -> None:
-        while not self._upload_stop.is_set() or not self._upload_queue.empty():
+    def _upload_worker(self, stop_event: threading.Event) -> None:
+        while not stop_event.is_set() or not self._upload_queue.empty():
             try:
                 job = self._upload_queue.get(timeout=0.1)
             except queue.Empty:
@@ -548,20 +581,14 @@ class DumbDiLoCoCoordinator:
             else:
                 with self._lock:
                     self._last_uploaded_step = job.step
-                    if self._baseline_generation == job.generation:
-                        self._baseline = job.target_state
-                    else:
-                        self._emit_event(
-                            "delta_upload_stale",
-                            {"step": job.step, "generation": job.generation},
-                        )
                 self._emit_event("delta_uploaded", {"step": job.step})
             finally:
                 with self._lock:
-                    self._upload_busy = False
-                    self._pending_upload = None
-                    self._pending_delta = None
-                    self._pending_delta_step = None
+                    if self._upload_thread is threading.current_thread():
+                        self._upload_busy = False
+                        self._pending_upload = None
+                        self._pending_delta = None
+                        self._pending_delta_step = None
                 self._upload_queue.task_done()
 
     def _upload_delta(self, step: int) -> bool:
@@ -576,8 +603,15 @@ class DumbDiLoCoCoordinator:
             raise ValueError("coordinator is attached to a different model")
         self._local_step = int(step)
         boundary = step % self.inner_steps == 0
-        loaded = self._install_async_candidate()
-        pushed = self._upload_delta(step) if boundary else False
+        pushed = False
+        if boundary:
+            # Compute the pseudo-gradient against the baseline that was
+            # actually installed (not a fresh candidate) before adopting any
+            # newer global weights at this boundary.
+            pushed = self._upload_delta(step)
+            loaded = self._install_async_candidate()
+        else:
+            loaded = self._install_async_candidate()
         if not loaded:
             loaded = self._maybe_poll_global(force=boundary)
         # A new inner loop starts after a queued upload or global installation.
@@ -711,10 +745,25 @@ class DumbDiLoCoCoordinator:
             if poll_thread.is_alive():
                 self.logger.warning("async global poller did not stop within the timeout")
         with self._lock:
-            self._poll_thread = None
-            self._started = False
+            if thread is None or not thread.is_alive():
+                self._upload_thread = None
+            if poll_thread is None or not poll_thread.is_alive():
+                self._poll_thread = None
+            if not (
+                (thread is not None and thread.is_alive())
+                or (poll_thread is not None and poll_thread.is_alive())
+                or (outer_loop is not None and outer_loop.is_alive())
+            ):
+                self._started = False
         if outer_loop is not None:
             outer_loop.stop()
+        with self._lock:
+            if not (
+                (self._upload_thread is not None and self._upload_thread.is_alive())
+                or (self._poll_thread is not None and self._poll_thread.is_alive())
+                or (self._outer_loop is not None and self._outer_loop.is_alive())
+            ):
+                self._started = False
 
 
 DumbDiLoCo = DumbDiLoCoCoordinator

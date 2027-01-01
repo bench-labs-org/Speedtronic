@@ -1,11 +1,12 @@
 import threading
 import time
 
+import pytest
 import torch
 from torch import nn
 
 from speedtronic.config import DistributedConfig
-from speedtronic.distributed.diloco import DumbDiLoCoCoordinator
+from speedtronic.distributed.diloco import DumbDiLoCoCoordinator, GlobalCandidate
 from speedtronic.distributed.hub import GlobalMetadata
 from speedtronic.distributed.tensors import save_safetensors
 
@@ -183,6 +184,36 @@ def test_prepared_resume_restores_pending_upload(tmp_path):
         second.stop()
 
 
+class FailingMetadataHub:
+    def create_repo(self, *args, **kwargs):
+        return None
+
+    def global_metadata(self):
+        raise RuntimeError("metadata unavailable")
+
+    def add_collaborator(self, *args, **kwargs):
+        return None
+
+
+def test_master_refuses_bootstrap_after_metadata_read_failure(tmp_path):
+    model = nn.Linear(2, 2)
+    coordinator = DumbDiLoCoCoordinator(
+        DistributedConfig(
+            enabled=True,
+            role="master",
+            repo_id="org/run",
+            inner_steps=1,
+            async_delta_upload=False,
+            async_global_poll=False,
+        ),
+        model,
+        hub=FailingMetadataHub(),
+        state_dir=tmp_path,
+    )
+    with pytest.raises(RuntimeError, match="verify the remote global state"):
+        coordinator.start()
+
+
 def test_synchronous_delta_mode_remains_available(tmp_path):
     model = nn.Linear(2, 2)
     hub = BlockingHub()
@@ -206,6 +237,71 @@ def test_synchronous_delta_mode_remains_available(tmp_path):
         assert hub.uploaded.is_set()
         assert coordinator._last_uploaded_step == 1
     finally:
+        coordinator.stop()
+
+
+def test_boundary_upload_precedes_global_candidate_install(tmp_path):
+    model = nn.Linear(2, 2)
+    hub = BlockingHub()
+    hub.release.set()
+    coordinator = DumbDiLoCoCoordinator(
+        DistributedConfig(
+            enabled=True,
+            role="worker",
+            repo_id="org/run",
+            inner_steps=1,
+            async_delta_upload=True,
+            async_global_poll=False,
+        ),
+        model,
+        hub=hub,
+        state_dir=tmp_path,
+    )
+    coordinator.start()
+    try:
+        candidate = {key: torch.full_like(value, 9.0) for key, value in model.state_dict().items()}
+        with torch.no_grad():
+            for parameter in model.parameters():
+                parameter.fill_(5.0)
+        coordinator._global_candidate = GlobalCandidate(1, candidate)
+        assert coordinator.after_optimizer_step(model, 1) is True
+        assert hub.uploaded.wait(timeout=2)
+        uploaded_delta = hub.uploads[0][1]
+        assert max(float(value.abs().max()) for value in uploaded_delta.values()) > 0
+        assert torch.equal(model.weight, candidate["weight"])
+    finally:
+        coordinator.stop()
+
+
+def test_restart_does_not_duplicate_upload_while_old_worker_alive(tmp_path):
+    model = nn.Linear(2, 2)
+    hub = BlockingHub()
+    coordinator = DumbDiLoCoCoordinator(
+        DistributedConfig(
+            enabled=True,
+            role="worker",
+            repo_id="org/run",
+            inner_steps=1,
+            async_delta_upload=True,
+            async_global_poll=False,
+            delta_upload_shutdown_timeout=0.05,
+        ),
+        model,
+        hub=hub,
+        state_dir=tmp_path,
+    )
+    coordinator.start()
+    try:
+        assert coordinator.after_optimizer_step(model, 1) is True
+        assert hub.started.wait(timeout=1)
+        coordinator.stop()
+        coordinator.start()
+        assert len([t for t in threading.enumerate() if t.name == "speedtronic-diloco-upload"]) == 1
+        hub.release.set()
+        assert hub.uploaded.wait(timeout=2)
+        assert len(hub.uploads) == 1
+    finally:
+        hub.release.set()
         coordinator.stop()
 
 
