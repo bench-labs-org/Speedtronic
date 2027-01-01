@@ -7,6 +7,7 @@ rejected early so a typo cannot silently disable an efficiency feature.
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -557,32 +558,39 @@ class SpeedtronicConfig:
         return result
 
     @classmethod
-    def from_yaml(cls, path: str | os.PathLike[str]) -> "SpeedtronicConfig":
+    def from_yaml_text(cls, text: str, *, source: str = "<yaml>") -> "SpeedtronicConfig":
         if yaml is None:  # pragma: no cover
             raise RuntimeError("PyYAML is required to load YAML")
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        try:
+            raw = yaml.safe_load(text) or {}
+        except yaml.YAMLError as exc:
+            mark = getattr(exc, "problem_mark", None)
+            where = f"{source}:{mark.line + 1}:{mark.column + 1}" if mark else source
+            problem = getattr(exc, "problem", None) or str(exc)
+            raise ConfigError(f"invalid YAML at {where}: {problem}") from exc
         if not isinstance(raw, Mapping):
             raise ConfigError("configuration root must be a mapping")
         return cls.from_dict(raw)
 
     @classmethod
+    def from_yaml(cls, path: str | os.PathLike[str]) -> "SpeedtronicConfig":
+        return cls.from_yaml_text(Path(path).read_text(encoding="utf-8"), source=str(path))
+
+    @classmethod
     def load(cls, source: str | os.PathLike[str] | Mapping[str, Any]) -> "SpeedtronicConfig":
         if isinstance(source, Mapping):
             return cls.from_dict(source)
-        if isinstance(source, str) and (
-            "\n" in source
-            or source.lstrip().startswith(("{", "["))
-            or (":" in source and not Path(source).exists())
-        ):
-            if yaml is not None:
-                raw = yaml.safe_load(source) or {}
-                if not isinstance(raw, Mapping):
-                    raise ConfigError("configuration root must be a mapping")
-                return cls.from_dict(raw)
+        if isinstance(source, str) and ("\n" in source or source.lstrip().startswith(("{", "["))):
+            return cls.from_yaml_text(source)
         path = Path(source)
         if path.suffix.lower() in {".yaml", ".yml"}:
             return cls.from_yaml(path)
-        return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        try:
+            return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        except json.JSONDecodeError as exc:
+            raise ConfigError(
+                f"invalid JSON at {path}:{exc.lineno}:{exc.colno}: {exc.msg}"
+            ) from exc
 
 
 Config = SpeedtronicConfig
@@ -714,7 +722,14 @@ def _reject_unknown(value: Mapping[str, Any], cls: type[Any], path: str) -> None
     unknown = set(value) - allowed
     if unknown:
         prefix = f"{path}: " if path else ""
-        raise ConfigError(f"{prefix}unknown configuration keys: {', '.join(sorted(unknown))}")
+        details = []
+        for key in sorted(unknown):
+            close = difflib.get_close_matches(str(key), sorted(allowed), n=1, cutoff=0.6)
+            if close:
+                details.append(f"{key} (did you mean {close[0]}?)")
+            else:
+                details.append(str(key))
+        raise ConfigError(f"{prefix}unknown configuration keys: {', '.join(details)}")
 
 
 def _jsonable(value: Any) -> Any:

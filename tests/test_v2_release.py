@@ -1,3 +1,5 @@
+import io
+import sys
 from pathlib import Path
 
 try:
@@ -26,6 +28,42 @@ def test_cli_init_writes_bundled_template(tmp_path):
     ).read_text(encoding="utf-8")
     assert main(["init", "--template", "smoke", "--output", str(destination)]) == 2
     assert main(["init", "--template", "smoke", "--output", str(destination), "--force"]) == 0
+
+
+def test_cli_version_and_stdin_validation(capsys, monkeypatch):
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert "3.0.0" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        sys,
+        "stdin",
+        io.StringIO(
+            "run:\n  max_steps: 1\n  output_dir: /tmp/cli-stdin\n"
+            "model:\n  vocab_size: 16\n  max_seq_len: 8\n  d_model: 16\n  n_head: 2\n"
+            "data:\n  micro_batch_size: 1\n  target_batch_size: 1\n"
+        ),
+    )
+    assert main(["validate", "--config", "-", "--format", "json"]) == 0
+    assert '"max_steps": 1' in capsys.readouterr().out
+
+
+def test_cli_reports_invalid_yaml_without_traceback(tmp_path, capsys):
+    path = tmp_path / "bad.yaml"
+    path.write_text("model: [broken\n", encoding="utf-8")
+    assert main(["validate", "--config", str(path)]) == 2
+    err = capsys.readouterr().err
+    assert "invalid YAML" in err
+    assert "Traceback" not in err
+
+
+def test_cli_validate_check_and_unknown_key_suggestion(tmp_path, capsys):
+    root = Path(__file__).resolve().parents[1]
+    assert main(["validate", "--config", str(root / "configs" / "smoke.yaml"), "--check"]) == 0
+    assert "preflight ok" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="did you mean max_steps"):
+        SpeedtronicConfig.from_dict({"run": {"max_step": 1}})
 
 
 def test_cli_validate_redacts_configured_token(capsys, tmp_path):
