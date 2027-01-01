@@ -194,7 +194,7 @@ data:
 
 Use `num_workers: 0` with the bundled text dataset unless you provide a sharding implementation.
 
-For the trainer-facing contracts, continue with [Runtime and Trainer](references/architecture.md) and [Custom data](references/data.md).
+For the trainer-facing contracts, continue with [Runtime and Trainer](architecture.md) and [Custom data](data.md).
 
 
 ---
@@ -385,4 +385,4 @@ DataLoader position is not checkpointed. Resume restarts iteration and may repea
 - [ ] Dataset files and checkpoints come from trusted sources.
 - [ ] Model/data vocabulary is consistent.
 
-Related: [Data API](references/data.md), [Custom Model](references/models-and-extensions.md), and [Checkpoint Resume](references/checkpointing.md).
+Related: [Data API](data.md), [Custom Model](models-and-extensions.md), and [Checkpoint Resume](checkpointing.md).

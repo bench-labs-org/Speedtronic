@@ -118,7 +118,7 @@ A failed attempt is silent except for the absence of fused behavior.
 
 The repository directly tests CPU auto FP32 and explicit CPU FP16 fallback. CUDA, MPS, CPU BF16, fused AdamW, and scaler lifecycle are implementation-derived and not covered by repository tests.
 
-See [Local Performance](references/precision-and-performance.md) and [Runtime and Trainer](references/architecture.md).
+See [Local Performance](precision-and-performance.md) and [Runtime and Trainer](architecture.md).
 
 
 ---
@@ -156,7 +156,7 @@ The final microbatch may be smaller when `drop_last=False`.
 | `fp16` | CUDA fallback with dynamic loss scaling |
 | `auto` | BF16, FP16, or FP32 based on device |
 
-See [Precision](references/precision-and-performance.md) for the exact matrix and caveats.
+See [Precision](precision-and-performance.md) for the exact matrix and caveats.
 
 ### DataLoader throughput
 
@@ -250,9 +250,9 @@ DumbDiLoCo outer aggregation occurs in FP32 on CPU. The Hub upload/download path
 
 ### v2 additions
 
-- [Hybrid Muon](references/optimizers.md) changes the optimizer algorithm, not just kernel scheduling.
-- [OOO backprop](references/scheduling-and-shapes.md) is opt-in and CUDA-specific in its active path.
-- [Shape validation](references/scheduling-and-shapes.md) warns about unaligned effective dimensions.
+- [Hybrid Muon](optimizers.md) changes the optimizer algorithm, not just kernel scheduling.
+- [OOO backprop](scheduling-and-shapes.md) is opt-in and CUDA-specific in its active path.
+- [Shape validation](scheduling-and-shapes.md) warns about unaligned effective dimensions.
 
 Muon, Muon+, and cautious updates can compose with local performance settings,
 but benchmark convergence as well as throughput.
@@ -273,4 +273,4 @@ but benchmark convergence as well as throughput.
 
 Speedtronic logs cumulative counters but computes rates from the start of the current `fit()` invocation. It measures wall time including synchronous Hub work and CPU loss transfer, but does not separate forward, backward, optimizer, checkpoint, or logging costs.
 
-Related: [Precision](references/precision-and-performance.md), [Data](references/data.md), and [Architecture](references/architecture.md).
+Related: [Precision](precision-and-performance.md), [Data](data.md), and [Architecture](architecture.md).

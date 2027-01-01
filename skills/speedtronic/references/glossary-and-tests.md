@@ -239,7 +239,7 @@ A DumbDiLoCo participant that trains locally, uploads deltas, and installs newer
 
 Initial scheduler steps where the LR rises linearly to its configured starting value.
 
-Related: [Core Concepts](references/getting-started.md), [Architecture](references/architecture.md), and [DumbDiLoCo](references/distributed.md).
+Related: [Core Concepts](getting-started.md), [Architecture](architecture.md), and [DumbDiLoCo](distributed.md).
 
 
 ---
@@ -414,6 +414,6 @@ unit-test evidence.
 
 Tests are intended to be CPU-only and use fake Hub APIs. They make no real network calls and require no credentials. Hardware-specific claims remain implementation-derived unless directly exercised.
 
-The complete source-level inventory also includes every test function generated from the AST. See [Generated Source Inventory](references/api-inventory.md).
+The complete source-level inventory also includes every test function generated from the AST. See [Generated Source Inventory](api-inventory.md).
 
-Related: [Testing](references/operations.md), [Source Coverage](references/project-structure.md), and [Security and Limitations](references/operations.md).
+Related: [Testing](operations.md), [Source Coverage](project-structure.md), and [Security and Limitations](operations.md).

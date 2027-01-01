@@ -8,7 +8,7 @@ Speedtronic 2.0.0 is an alpha, architecture-neutral Python training framework. A
 > **Info** — Documentation scope
 >
 >
-> This site documents every local implementation module, every top-level class and function, every method, the v1 and v2 repository tests, both shipped configurations, both examples, and the packaging surface. The [generated source inventory](references/project-structure.md) is rebuilt from the Python AST during the documentation build. Documentation coverage is not the same as runtime test coverage; see the [test map](references/glossary-and-tests.md).
+> This site documents every local implementation module, every top-level class and function, every method, the v1 and v2 repository tests, both shipped configurations, both examples, and the packaging surface. The [generated source inventory](project-structure.md) is rebuilt from the Python AST during the documentation build. Documentation coverage is not the same as runtime test coverage; see the [test map](glossary-and-tests.md).
 >
 
 ### Capability map
@@ -28,66 +28,55 @@ Speedtronic 2.0.0 is an alpha, architecture-neutral Python training framework. A
 
 ### One-minute path
 
-1. [Install and run the CPU smoke test](references/getting-started.md).
-2. Read [core concepts](references/getting-started.md).
+1. [Install and run the CPU smoke test](getting-started.md).
+2. Read [core concepts](getting-started.md).
 3. Choose a tutorial: custom model, custom data, performance, checkpointing, or observability.
-4. Use the [configuration reference](references/configuration.md) and [complete source inventory](references/project-structure.md) while integrating.
+4. Use the [configuration reference](configuration.md) and [complete source inventory](project-structure.md) while integrating.
 
 ### System shape
 
 ```mermaid
 flowchart TD
-  A["CLI or Python API"] --> B["SpeedtronicConfig"]
-  B --> C["build_runtime"]
-  C --> D["Device and precision plan"]
-  C --> E["ModelRegistry and model"]
-  C --> F["Dataset and DataLoader"]
-  C --> G["AdamW and scheduler"]
-  C --> H["CheckpointManager"]
-  C --> I["MetricLogger"]
-  C --> J{"distributed.enabled?"}
-  J -->|true| K["DumbDiLoCoCoordinator"]
-  J -->|false| L["Trainer"]
-  K --> L
-  D --> L
-  E --> L
-  F --> L
-  G --> L
-  H --> L
-  I --> L
-  L --> M["Cycle batches and run optimizer steps"]
-  M --> N["Metrics and optional checkpoints"]
+  accTitle: Speedtronic runtime composition
+  accDescr: CLI or Python API builds a validated SpeedtronicConfig, which build_runtime turns into device and precision plan, model, data loader, optimizer, scheduler, checkpoint manager, and logger. An optional DumbDiLoCo coordinator wraps the trainer; training then cycles batches, performs optimizer steps, logs metrics, and writes optional checkpoints.
+  A["CLI or Python API"] --> B["SpeedtronicConfig validation"]
+  B --> C["build_runtime: device, precision, model, data, optimizer, scheduler, logger"]
+  C --> D{"distributed.enabled?"}
+  D -->|yes| E["DumbDiLoCoCoordinator"]
+  D -->|no| F["Trainer"]
+  E --> F
+  F --> G["Accumulate batches, optimizer step, metrics, checkpoints"]
 ```
 
 ### Documentation map
 
 #### Learn the system
 
-- [Architecture](references/architecture.md) explains composition, training order, and state ownership.
-- [Runtime and Trainer](references/architecture.md) documents the public training API and its contracts.
-- [Configuration](references/configuration.md) lists every field, default, normalization rule, and precedence edge case.
+- [Architecture](architecture.md) explains composition, training order, and state ownership.
+- [Runtime and Trainer](architecture.md) documents the public training API and its contracts.
+- [Configuration](configuration.md) lists every field, default, normalization rule, and precedence edge case.
 
 #### Explore v2
 
-- [v2 overview](references/v2-overview-and-migration.md)
-- [Muon, Muon+, and cautious updates](references/optimizers.md)
-- [Out-of-order backprop scheduling](references/scheduling-and-shapes.md)
-- [Shape validation](references/scheduling-and-shapes.md)
-- [Migration and deferred decisions](references/v2-overview-and-migration.md)
+- [v2 overview](v2-overview-and-migration.md)
+- [Muon, Muon+, and cautious updates](optimizers.md)
+- [Out-of-order backprop scheduling](scheduling-and-shapes.md)
+- [Shape validation](scheduling-and-shapes.md)
+- [Migration and deferred decisions](v2-overview-and-migration.md)
 
 #### Build an integration
 
-- [Custom models](references/models-and-extensions.md)
-- [Custom data](references/data.md)
-- [Observability hooks](references/observability.md)
-- [DumbDiLoCo](references/distributed.md)
+- [Custom models](models-and-extensions.md)
+- [Custom data](data.md)
+- [Observability hooks](observability.md)
+- [DumbDiLoCo](distributed.md)
 
 #### Operate the framework
 
-- [Testing](references/operations.md)
-- [Packaging](references/operations.md)
-- [Troubleshooting](references/operations.md)
-- [Security and limitations](references/operations.md)
+- [Testing](operations.md)
+- [Packaging](operations.md)
+- [Troubleshooting](operations.md)
+- [Security and limitations](operations.md)
 
 ### Project identity
 
@@ -270,7 +259,7 @@ For each global step:
 8. Emit `train_step` metrics.
 9. Save a checkpoint at steps 2 and 4.
 
-Continue with [core concepts](references/getting-started.md) or the [architecture reference](references/architecture.md).
+Continue with [core concepts](getting-started.md) or the [architecture reference](architecture.md).
 
 
 ---
@@ -414,4 +403,4 @@ These are separate state domains. A worker restart begins from the latest global
 - **Coordinator:** implement the `SyncCoordinator` protocol
 - **Metrics:** callables or objects with `on_event(event, payload)`
 
-See [architecture](references/architecture.md), [extensions](references/models-and-extensions.md), and [DumbDiLoCo](references/distributed.md).
+See [architecture](architecture.md), [extensions](models-and-extensions.md), and [DumbDiLoCo](distributed.md).

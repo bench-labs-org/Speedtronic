@@ -322,7 +322,7 @@ speedtronic train --config configs/diloco.yaml
 | Gradient checkpointing | No | No | Yes |
 | Distributed | Disabled | Disabled, async defaults | Disabled template |
 
-Related: [Configuration](references/configuration.md), [Quickstart](references/getting-started.md), and [Shipped Examples](references/examples-and-configs.md).
+Related: [Configuration](configuration.md), [Quickstart](getting-started.md), and [Shipped Examples](examples-and-configs.md).
 
 
 ---
@@ -558,4 +558,4 @@ and use the same model, data contract, and repository.
 - Examples do not demonstrate data sharding across nodes.
 - Examples do not demonstrate custom metric hooks.
 
-Related: [DumbDiLoCo](references/distributed.md), [Shipped Configs](references/examples-and-configs.md), and [Security](references/operations.md).
+Related: [DumbDiLoCo](distributed.md), [Shipped Configs](examples-and-configs.md), and [Security](operations.md).

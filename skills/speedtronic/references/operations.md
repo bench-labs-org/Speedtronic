@@ -216,7 +216,7 @@ are ignored locally.
 - [ ] No secret is stored in source or distribution metadata.
 - [ ] Documentation build passes without deployment.
 
-Related: [Testing](references/operations.md), [Shipped Examples](references/examples-and-configs.md), and [Troubleshooting](references/operations.md).
+Related: [Testing](operations.md), [Shipped Examples](examples-and-configs.md), and [Troubleshooting](operations.md).
 
 
 ---
@@ -414,7 +414,7 @@ The repository uses:
 
 Do not add real credentials to configs or tests. The fake Hub API stores bytes in memory and does not use network access.
 
-Related: [Test Map](references/glossary-and-tests.md), [Generated Source Inventory](references/api-inventory.md), and [Troubleshooting](references/operations.md).
+Related: [Test Map](glossary-and-tests.md), [Generated Source Inventory](api-inventory.md), and [Troubleshooting](operations.md).
 
 
 ---
@@ -432,7 +432,7 @@ Check:
 
 - section spelling;
 - top-level aliases (`name`, `seed`, `device`, `max_steps`, `output_dir`, `log_every`);
-- the current [configuration schema](references/configuration.md);
+- the current [configuration schema](configuration.md);
 - whether `logging.hooks` was added—hooks are programmatic in 2.0.0.
 
 #### `batch sizes must be positive`
@@ -741,7 +741,7 @@ node role/ID/repository when distributed
 
 Never collect or print token values. Share redacted configuration and filenames instead.
 
-Related: [Security and Limitations](references/operations.md), [Configuration](references/configuration.md), and [DumbDiLoCo](references/distributed.md).
+Related: [Security and Limitations](operations.md), [Configuration](configuration.md), and [DumbDiLoCo](distributed.md).
 
 
 ---
@@ -1001,4 +1001,4 @@ Speedtronic 2.0.0 does not provide:
 9. Version Hub repositories per experiment.
 10. Validate numerical behavior on target hardware before long runs.
 
-Related: [DumbDiLoCo](references/distributed.md), [Checkpointing](references/checkpointing.md), and [Troubleshooting](references/operations.md).
+Related: [DumbDiLoCo](distributed.md), [Checkpointing](checkpointing.md), and [Troubleshooting](operations.md).

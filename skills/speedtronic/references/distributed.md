@@ -9,25 +9,16 @@ It does not use `torch.distributed`, NCCL, collectives, a parameter server, a sh
 
 ```mermaid
 sequenceDiagram
-  autonumber
-  participant T as Trainer
-  participant N as Local inner loop
-  participant H as HF model repository
-  participant O as Master outer thread
-
-  T->>N: after each local AdamW step
-  N->>N: At boundary compute baseline minus current
-  N->>H: Upload node delta safetensors
-  O->>H: List and download candidates
-  loop Validate each candidate
-    O->>O: Check identity, keys, and shapes
-  end
-  O->>O: Mean deltas and Nesterov update
-  O->>H: Upload global weights
-  O->>H: Publish global metadata
-  N->>H: Poll for newer outer step
-  H-->>N: Global metadata and weights
-  N->>N: Install state and reset baseline
+  accTitle: DumbDiLoCo boundary synchronization
+  accDescr: At a local boundary the worker uploads a pseudo-gradient measured against its installed global baseline. The master lists and validates deltas, averages one round, publishes new global weights and metadata, and the worker later installs the newer global and resets its baseline.
+  participant W as Worker inner loop
+  participant H as Hub client
+  participant M as Master outer loop
+  W->>H: Upload delta from installed baseline
+  M->>H: List, validate, and average round deltas
+  M->>H: Publish global weights + metadata
+  H-->>W: Newer global metadata and weights
+  W->>W: Install weights and reset baseline
 ```
 
 ### Roles
@@ -140,7 +131,7 @@ The training thread installs snapshots at normal post-step boundaries; the outer
         └── delta_500.safetensors
 ```
 
-See [Hub Transport](references/distributed.md) and [Tensor Format](references/distributed.md) for exact fields.
+See [Hub Transport](distributed.md) and [Tensor Format](distributed.md) for exact fields.
 
 ### Asynchrony boundary
 
@@ -150,7 +141,7 @@ Only the master's outer aggregation runs in a background thread. Worker startup,
 
 In 2.0, delta dispatch is asynchronous by default. The training thread snapshots state, computes the delta, and enqueues one immutable job; a daemon uploader performs Hub I/O. A second boundary skips and logs while a job is in flight. Global polling uses a separate background lane and installs downloaded state only on the training thread.
 
-Set `async_delta_upload: false` and `async_global_poll: false` for the v1 synchronous behavior. See [Coordinator](references/distributed.md) and [migration](references/v2-overview-and-migration.md).
+Set `async_delta_upload: false` and `async_global_poll: false` for the v1 synchronous behavior. See [Coordinator](distributed.md) and [migration](v2-overview-and-migration.md).
 
 
 - All valid deltas in one poll receive equal weight.
@@ -191,7 +182,7 @@ A local trainer checkpoint can include the coordinator baseline and the full mas
 - A stopped coordinator can be started again by a later trainer call; bounded
   shutdown may leave a daemon Hub request running until it returns.
 
-Continue with [Coordinator](references/distributed.md), [Hub Transport](references/distributed.md), [Outer Loop](references/distributed.md), and [Tensor Format](references/distributed.md).
+Continue with [Coordinator](distributed.md), [Hub Transport](distributed.md), [Outer Loop](distributed.md), and [Tensor Format](distributed.md).
 
 
 ---
@@ -454,7 +445,7 @@ coordinator.start()
 
 A real Hub token is resolved by the Hugging Face SDK; Speedtronic itself passes the configured token and does not define a separate token environment lookup.
 
-Related: [Overview](references/distributed.md), [Outer Loop](references/distributed.md), and [Security](references/operations.md).
+Related: [Overview](distributed.md), [Outer Loop](distributed.md), and [Security](operations.md).
 
 
 ---
@@ -702,7 +693,7 @@ All `_retry` failures become `HubUnavailable`. Higher coordinator layers usually
 - Protect cache files from other local users.
 - Monitor unexpected remote paths and updates.
 
-Related: [Overview](references/distributed.md), [Outer Loop](references/distributed.md), and [Security](references/operations.md).
+Related: [Overview](distributed.md), [Outer Loop](distributed.md), and [Security](operations.md).
 
 
 ---
@@ -962,7 +953,7 @@ The remote delta tree, processed ledger, per-version global cache, and redownloa
 
 No leader election, lease, or compare-and-swap protects global files. Multiple masters maintain independent momentum/processed sets and can overwrite the same paths with conflicting versions.
 
-Related: [Overview](references/distributed.md), [Hub Transport](references/distributed.md), and [Tensor Format](references/distributed.md).
+Related: [Overview](distributed.md), [Hub Transport](distributed.md), and [Tensor Format](distributed.md).
 
 
 ---
@@ -1189,4 +1180,4 @@ Complex keys pass floating-state checks, but arithmetic converts to FP32. Imagin
 
 Safetensors protects the tensor container from arbitrary pickle code execution, but it does not authenticate writers, encrypt data, or validate numerical values.
 
-Related: [Hub Transport](references/distributed.md), [Outer Loop](references/distributed.md), and [Security](references/operations.md).
+Related: [Hub Transport](distributed.md), [Outer Loop](distributed.md), and [Security](operations.md).

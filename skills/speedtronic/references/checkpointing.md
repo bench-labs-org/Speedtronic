@@ -154,7 +154,7 @@ DumbDiLoCo checkpoints can include one immutable `pending_upload` job with its
 step, base outer step, baseline generation, delta, and target snapshot. This
 makes an in-flight boundary recoverable and bounded to one model-sized CPU
 copy. Threads, queues, and locks are never serialized. See the
-[DumbDiLoCo coordinator](references/distributed.md).
+[DumbDiLoCo coordinator](distributed.md).
 
 ### Security
 
@@ -170,7 +170,7 @@ copy. Threads, queues, and locks are never serialized. See the
 - Do not use untrusted serialized datasets or state directories.
 - Expect approximate rather than exact DataLoader replay.
 
-See [Checkpoint and Resume](references/checkpointing.md) and [Security and Limitations](references/operations.md).
+See [Checkpoint and Resume](checkpointing.md) and [Security and Limitations](operations.md).
 
 
 ---
@@ -349,4 +349,4 @@ This duplicates large tensors and increases checkpoint size and memory pressure.
 6. Expect possible data repetition after restore.
 7. Keep the previous checkpoint until the resumed run is validated.
 
-Related: [Checkpoint API](references/checkpointing.md), [CLI](references/cli.md), and [DumbDiLoCo recovery](references/distributed.md).
+Related: [Checkpoint API](checkpointing.md), [CLI](cli.md), and [DumbDiLoCo recovery](distributed.md).

@@ -134,4 +134,4 @@ result = train_from_config(
 )
 ```
 
-`train_from_config()` accepts a config object or dictionary and returns `TrainResult`; see [Runtime and Trainer](references/architecture.md).
+`train_from_config()` accepts a config object or dictionary and returns `TrainResult`; see [Runtime and Trainer](architecture.md).

@@ -6,22 +6,15 @@ The bundled model is a compact decoder-only language model. It demonstrates the 
 ### Architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
+  accTitle: Reference transformer data flow
+  accDescr: Input token ids pass through token embedding, n_layer transformer blocks, final RMSNorm, and the LM head to produce logits and optional causal loss. The input embedding and LM head share weights when tying is enabled.
   I["input_ids"] --> W["Token embedding"]
-  W --> X["Transformer block × n_layer"]
+  W --> X["Transformer block x n_layer"]
   X --> F["Final RMSNorm"]
   F --> H["LM head"]
   H --> O["Logits and optional causal loss"]
   W -. "tied when enabled" .-> H
-
-  subgraph B["Transformer block"]
-    R0["Residual x"] --> N1["RMSNorm"]
-    N1 --> A["RoPE + grouped-query SDPA"]
-    A --> R1["Residual attention"]
-    R1 --> N2["RMSNorm"]
-    N2 --> M["SwiGLU"]
-    M --> R2["Residual MLP output"]
-  end
 ```
 
 ### `GPTConfig`
@@ -199,7 +192,7 @@ effective K/V heads: 8
 
 ### Custom model guidance
 
-The model registry and trainer do not require this architecture. Follow the [custom model tutorial](references/models-and-extensions.md), but remember that registry factories receive the fixed reference-model keyword set and the default config validates reference-oriented dimensions.
+The model registry and trainer do not require this architecture. Follow the [custom model tutorial](models-and-extensions.md), but remember that registry factories receive the fixed reference-model keyword set and the default config validates reference-oriented dimensions.
 
 
 ---
@@ -274,7 +267,7 @@ To make a CLI-visible model:
 
 ### Trainer model contract
 
-Accept a dictionary batch as keyword arguments or a tuple batch as `(inputs, labels)`. Return a direct loss, mapping with loss, or compatible causal logits. See [Runtime and Trainer](references/architecture.md).
+Accept a dictionary batch as keyword arguments or a tuple batch as `(inputs, labels)`. Return a direct loss, mapping with loss, or compatible causal logits. See [Runtime and Trainer](architecture.md).
 
 ### Gradient checkpointing convention
 
@@ -340,7 +333,7 @@ def hook(event: str, payload: dict[str, Any]) -> None:
 
 or an object with `on_event`. Hook failures do not stop training.
 
-See [Observability](references/observability.md) for built-in W&B and TensorBoard adapters.
+See [Observability](observability.md) for built-in W&B and TensorBoard adapters.
 
 ### Optional integrations
 
@@ -366,7 +359,7 @@ pip install 'speedtronic[logging]'
 | Internal extension seam | `SyncCoordinator` protocol and model checkpoint hook |
 | Private implementation | Names beginning with `_`; not stable API |
 
-The [generated inventory](references/api-inventory.md) lists all of these declarations and source lines.
+The [generated inventory](api-inventory.md) lists all of these declarations and source lines.
 
 
 ---
@@ -556,4 +549,4 @@ The trainer currently discards additional output-dictionary metrics. If metrics 
 - [ ] Custom batch shapes have a matching collator.
 - [ ] Gradient checkpointing exposes the optional hook.
 
-Related: [Extensions](references/models-and-extensions.md), [Data](references/data.md), and [Runtime and Trainer](references/architecture.md).
+Related: [Extensions](models-and-extensions.md), [Data](data.md), and [Runtime and Trainer](architecture.md).

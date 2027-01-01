@@ -306,8 +306,8 @@ ooo_streams: 4
 ```
 
 `ooo_streams` is constrained to 1–8. Shape warnings are non-fatal. See the
-[v2 optimizer](references/optimizers.md), [scheduling](references/scheduling-and-shapes.md), and
-[shape validation](references/scheduling-and-shapes.md) pages.
+[v2 optimizer](optimizers.md), [scheduling](scheduling-and-shapes.md), and
+[shape validation](scheduling-and-shapes.md) pages.
 
 ### v2 distributed fields
 
@@ -374,4 +374,4 @@ logging:
   every_steps: 1
 ```
 
-For loader and model implementation details, continue to [Data](references/data.md) and [Reference model](references/models-and-extensions.md). For execution, see [Runtime and Trainer](references/architecture.md).
+For loader and model implementation details, continue to [Data](data.md) and [Reference model](models-and-extensions.md). For execution, see [Runtime and Trainer](architecture.md).

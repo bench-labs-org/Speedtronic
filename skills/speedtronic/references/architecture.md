@@ -9,28 +9,21 @@ Speedtronic separates the training engine from a reference architecture. `Traine
 
 ```mermaid
 flowchart TD
-  A["SpeedtronicConfig.load / from_dict"] --> B["build_runtime"]
-  B --> C["seed_everything"]
-  C --> D["resolve_device"]
-  D --> E["build_model through ModelRegistry"]
-  B --> F["build_dataloader"]
-  B --> G["build_optimizer"]
-  G --> H["build_scheduler"]
-  B --> I["CheckpointManager"]
-  B --> J["MetricLogger"]
-  B --> K{"distributed.enabled"}
-  K -->|true| L["DumbDiLoCoCoordinator"]
-  K -->|false| M["Trainer"]
-  E --> M
-  F --> M
-  H --> M
-  I --> M
-  J --> M
-  L --> M
-  M --> N{"resume requested?"}
-  N -->|yes| O["CheckpointManager.load_latest + Trainer.resume"]
-  N -->|no| P["Trainer.fit"]
-  O --> P
+  accTitle: Speedtronic runtime construction
+  accDescr: SpeedtronicConfig loads through build_runtime, which resolves device and precision and constructs the model, data loader, optimizer, scheduler, checkpoint manager, logger, and optional DumbDiLoCo coordinator. These feed the Trainer, which optionally restores a checkpoint and then runs fit.
+  A["SpeedtronicConfig"] --> B["build_runtime"]
+  B --> C["Resolve device and precision"]
+  B --> D["Build model, data, optimizer, scheduler, checkpoint, logger"]
+  B --> E{"distributed.enabled"}
+  E -->|yes| F["DumbDiLoCoCoordinator"]
+  E -->|no| G["Trainer"]
+  C --> G
+  D --> G
+  F --> G
+  G --> H{"resume requested?"}
+  H -->|yes| I["Load checkpoint + restore state"]
+  H -->|no| J["fit()"]
+  I --> J
 ```
 
 `build_runtime()` returns both the `Trainer` and `CheckpointManager`. `train_from_config()` keeps only the trainer and immediately calls `fit()`.
@@ -54,23 +47,25 @@ flowchart TD
 ### One global optimizer step
 
 ```mermaid
-flowchart LR
-  A["K = target / micro batch"] --> B["Next microbatch"]
-  B --> C["Move tensors to device"]
-  C --> D["Enter autocast context"]
-  D --> E["Forward and resolve loss"]
-  E --> F["Backward loss / K"]
-  F --> G{"Final microbatch?"}
-  G -->|No| B
-  G -->|Yes| H["Optional unscale and clip"]
-  H --> I["AdamW step"]
-  I --> J["Scheduler step"]
-  J --> K["Optional coordinator boundary"]
-  K --> L["Metric event"]
-  L --> M{"Checkpoint interval?"}
-  M -->|No| N["Next global step"]
-  M -->|Yes| O["Atomic checkpoint"]
-  O --> N
+flowchart TD
+  accTitle: One global optimizer step lifecycle
+  accDescr: A global step runs the microbatch loop for K accumulation steps with forward passes and loss divided by K. After all microbatches it optionally unscales and clips, performs the optimizer step and scheduler step, invokes the coordinator boundary, emits a metric, optionally writes an atomic checkpoint, and advances to the next global step.
+  A["<b>Microbatch loop</b><br/>K = target / micro batch<br/>forward pass, backward of loss / K"]
+  B{"All K microbatches done?"}
+  C["<b>Optimizer update</b><br/>optional unscale + clip<br/>AdamW step, scheduler step<br/>coordinator boundary"]
+  D["<b>Emit</b><br/>metric event"]
+  E{"Checkpoint interval?"}
+  F["Atomic checkpoint"]
+  G["Next global step"]
+  A --> B
+  B -->|No| A
+  B -->|Yes| C
+  C --> D
+  D --> E
+  E -->|No| G
+  E -->|Yes| F
+  F --> G
+  G --> A
 ```
 
 #### Ordering guarantees
@@ -88,27 +83,15 @@ Within a global step, Speedtronic performs:
 ### Module dependency map
 
 ```mermaid
-flowchart LR
+flowchart TD
+  accTitle: High-level module dependencies
+  accDescr: The CLI uses config and runtime. Runtime coordinates the registry, training services, and DumbDiLoCo. The trainer uses data, precision, profiling, and checkpointing. DumbDiLoCo uses the Hub transport, outer loop, and tensor format helpers.
   CLI["cli.py"] --> CFG["config.py"]
   CLI --> RT["runtime.py"]
-  RT --> REG["registry.py"]
-  RT --> DATA["data.py"]
-  RT --> PREC["precision.py"]
-  RT --> PROF["profiling.py"]
-  RT --> CKPT["checkpoint.py"]
+  RT --> CORE["trainer.py, data.py, precision.py, profiling.py, checkpoint.py"]
+  RT --> REG["registry.py to model.py"]
   RT --> DIST["distributed/diloco.py"]
-  RT --> TRAIN["trainer.py"]
-  TRAIN --> DATA
-  TRAIN --> PREC
-  TRAIN --> PROF
-  TRAIN --> CKPT
-  REG -. "lazy built-in import" .-> MODEL["model.py"]
-  DIST --> HUB["distributed/hub.py"]
-  DIST --> OUTER["distributed/outer.py"]
-  DIST --> TENSORS["distributed/tensors.py"]
-  HUB --> TENSORS
-  OUTER --> TENSORS
-  OUTER --> CKPT
+  DIST --> IO["distributed/hub.py, outer.py, tensors.py"]
 ```
 
 ### Feature boundaries
@@ -140,7 +123,7 @@ Capability-oriented features degrade rather than terminate local training:
 - `torch.compile` construction or runtime failure falls back to eager execution;
 - missing/failing gradient-checkpointing hooks log a warning;
 - Hub failures log and retry without terminating local training;
-- unsupported explicit mixed precision generally falls back to FP32, with the CPU BF16 caveat documented on the [precision page](references/precision-and-performance.md).
+- unsupported explicit mixed precision generally falls back to FP32, with the CPU BF16 caveat documented on the [precision page](precision-and-performance.md).
 
 ### Failure boundaries
 
@@ -162,11 +145,11 @@ Capability-oriented features degrade rather than terminate local training:
 - `scheduling.py` assigns disjoint CUDA stage streams and falls back to sequential backward on CPU/MPS.
 - DumbDiLoCo now dispatches Hub work through bounded background I/O lanes.
 
-See the [v2 overview](references/v2-overview-and-migration.md) for the complete composition and compatibility notes.
+See the [v2 overview](v2-overview-and-migration.md) for the complete composition and compatibility notes.
 
 ### Source ownership
 
-Every implementation file is mapped in the [generated source inventory](references/api-inventory.md). The curated [source coverage page](references/project-structure.md) explains what that inventory means.
+Every implementation file is mapped in the [generated source inventory](api-inventory.md). The curated [source coverage page](project-structure.md) explains what that inventory means.
 
 
 ---
@@ -398,17 +381,18 @@ A missing hook, attribute error, or any hook exception logs a warning and contin
 ### Global-step lifecycle
 
 ```mermaid
-flowchart LR
-  A["Resolve target"] --> B["Move model and create scaler"]
-  B --> C["Start coordinator if work remains"]
-  C --> D["Run one complete accumulation group"]
-  D --> E["Increment step and advance scheduler"]
-  E --> F["Coordinator callback"]
-  F --> G["Build and emit metric"]
-  G --> H["Checkpoint interval check"]
-  H --> I{"More steps?"}
-  I -->|yes| D
-  I -->|no| J["Stop coordinator and return result"]
+flowchart TD
+  accTitle: Global step lifecycle
+  accDescr: fit resolves a target step and creates the scaler, runs one full accumulation group, increments the global step and scheduler, invokes the coordinator callback, emits metrics, and checks whether to checkpoint. It repeats until the target is reached, then stops the coordinator and returns.
+  A["Resolve target + create scaler"] --> B["Accumulation group: K microbatches"]
+  B --> C["Optimizer step + scheduler"]
+  C --> D["Coordinator callback + metric"]
+  D --> E{"Checkpoint interval?"}
+  E -->|yes| F["Atomic checkpoint"]
+  E -->|no| G{"More steps?"}
+  F --> G
+  G -->|yes| B
+  G -->|no| H["Stop coordinator and return"]
 ```
 
 The target is `max(self.step, requested_target)`. `fit()` always calls coordinator `stop()` in `finally`, even on failure.
@@ -465,7 +449,7 @@ The reported LR is one scheduler position ahead of the LR that produced the just
 
 `build_runtime()` resolves precision, validates startup shapes, builds AdamW or hybrid Muon, and passes a resolved `PrecisionPlan` to the trainer. The trainer starts the opt-in conservative CUDA stage scheduler when `ooo_backprop` is enabled and removes its hooks when the fit ends.
 
-See [v2 optimizers](references/optimizers.md), [out-of-order backprop](references/scheduling-and-shapes.md), and [shape validation](references/scheduling-and-shapes.md).
+See [v2 optimizers](optimizers.md), [out-of-order backprop](scheduling-and-shapes.md), and [shape validation](scheduling-and-shapes.md).
 
 ### Important caveats
 
@@ -479,4 +463,4 @@ See [v2 optimizers](references/optimizers.md), [out-of-order backprop](reference
 - A compile runtime failure reruns the same batch eagerly, which can duplicate side effects.
 - Every per-microbatch loss is copied to CPU, synchronizing CUDA on each microbatch.
 
-The [generated source inventory](references/api-inventory.md) lists all private methods and exact AST-derived signatures.
+The [generated source inventory](api-inventory.md) lists all private methods and exact AST-derived signatures.

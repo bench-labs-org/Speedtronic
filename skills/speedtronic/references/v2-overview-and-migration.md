@@ -28,11 +28,11 @@ independently while preserving CPU, CUDA, and MPS fallbacks.
 
 ### Pages
 
-- [v2 optimizers](references/optimizers.md)
-- [Out-of-order backprop scheduling](references/scheduling-and-shapes.md)
-- [Shape validation](references/scheduling-and-shapes.md)
-- [0.1.0 to 2.0.0 migration](references/v2-overview-and-migration.md)
-- [Deferred and roadmap decisions](references/optimizers.md)
+- [v2 optimizers](optimizers.md)
+- [Out-of-order backprop scheduling](scheduling-and-shapes.md)
+- [Shape validation](scheduling-and-shapes.md)
+- [0.1.0 to 2.0.0 migration](v2-overview-and-migration.md)
+- [Deferred and roadmap decisions](optimizers.md)
 
 
 ---

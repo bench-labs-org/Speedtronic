@@ -164,7 +164,7 @@ Hook exceptions are isolated from training. The logger writes a warning and cont
 
 DumbDiLoCo's master outer thread can emit `outer_step` while the training thread emits other events. `MetricLogger` does not synchronize JSONL appends or hook calls across those threads.
 
-See [Observability Tutorial](references/observability.md) and [DumbDiLoCo](references/distributed.md).
+See [Observability Tutorial](observability.md) and [DumbDiLoCo](distributed.md).
 
 
 ---
@@ -328,4 +328,4 @@ An empty round still emits the event with zero included deltas. Because the oute
 - Monitor hook warnings; failures are intentionally isolated.
 - Avoid placing secrets in metric payloads.
 
-Related: [Observability API](references/observability.md) and [DumbDiLoCo](references/distributed.md).
+Related: [Observability API](observability.md) and [DumbDiLoCo](distributed.md).
