@@ -11,9 +11,16 @@ import torch
 
 
 def cpu_tensor(value: torch.Tensor) -> torch.Tensor:
-    # Clone after moving/contiguing: CPU parameters can share storage (for
-    # example tied embeddings), which safetensors rejects.
-    return value.detach().to(device="cpu").contiguous().clone()
+    # Tied weights can share storage, which safetensors rejects; ensure each
+    # returned tensor owns independent storage with as few copies as possible.
+    tensor = value.detach()
+    if tensor.device.type != "cpu":
+        tensor = tensor.to(device="cpu", copy=True)
+    else:
+        tensor = tensor.clone()
+    if not tensor.is_contiguous():
+        tensor = tensor.contiguous()
+    return tensor
 
 
 def cpu_state_dict(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -33,7 +40,17 @@ def save_safetensors(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Tied weights can share storage; safetensors requires independent buffers.
-    normalized = {key: cpu_tensor(value) for key, value in state.items()}
+    normalized: dict[str, torch.Tensor] = {}
+    seen_ptrs: set[int] = set()
+    for key, value in state.items():
+        ptr = value.data_ptr()
+        if value.device.type == "cpu" and value.is_contiguous() and ptr not in seen_ptrs:
+            normalized[key] = value
+            seen_ptrs.add(ptr)
+        else:
+            copied = cpu_tensor(value)
+            normalized[key] = copied
+            seen_ptrs.add(copied.data_ptr())
     save_file(normalized, str(path), metadata=metadata or {})
 
 

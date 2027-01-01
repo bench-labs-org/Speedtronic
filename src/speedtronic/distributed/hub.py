@@ -191,6 +191,22 @@ class HubClient:
         return sorted(str(getattr(item, "rfilename", item)) for item in (result or []))
 
     def file_exists(self, remote_path: str) -> bool:
+        remote_path = _safe_remote_path(remote_path)
+        checker = getattr(self.api, "file_exists", None)
+        if callable(checker):
+            try:
+                return bool(
+                    self._retry(
+                        f"check file {remote_path}",
+                        lambda: checker(
+                            repo_id=self.repo_id,
+                            filename=remote_path,
+                            repo_type="model",
+                        ),
+                    )
+                )
+            except (TypeError, HubUnavailable):
+                pass
         return remote_path in set(self.list_files())
 
     def upload(self, local_path: str | os.PathLike[str], remote_path: str) -> Any:

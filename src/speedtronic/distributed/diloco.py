@@ -470,7 +470,10 @@ class DumbDiLoCoCoordinator:
     def _upload_delta_sync(self, step: int) -> bool:
         current = cpu_state_dict(self.model.state_dict())
         with self._lock:
-            baseline = {key: value.clone() for key, value in self._baseline.items()}
+            # _baseline is replaced atomically by global installs, never
+            # mutated in place; a reference snapshot is safe and avoids
+            # cloning a full model on every boundary.
+            baseline = self._baseline
             generation = self._baseline_generation
             base_outer_step = self._last_global_step
         try:
@@ -514,7 +517,7 @@ class DumbDiLoCoCoordinator:
         with self._lock:
             if not self._accepting_uploads:
                 return False
-            baseline = {key: value.clone() for key, value in self._baseline.items()}
+            baseline = self._baseline
             generation = self._baseline_generation
             base_outer_step = self._last_global_step
         try:
