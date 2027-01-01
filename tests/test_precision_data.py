@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 import torch
 
 from speedtronic.data import TextFileTokenDataset, collate_batch
@@ -12,10 +13,13 @@ def test_cpu_precision_defaults_to_fp32():
     )
     assert plan.mode == "fp32"
     assert not plan.use_scaler
-    explicit_fp16 = resolve_precision(
-        type("Precision", (), {"mode": "fp16", "dtype": None})(), torch.device("cpu")
-    )
+    assert plan.fallback_reason is None
+    with pytest.warns(RuntimeWarning, match="fell back"):
+        explicit_fp16 = resolve_precision(
+            type("Precision", (), {"mode": "fp16", "dtype": None})(), torch.device("cpu")
+        )
     assert explicit_fp16.mode == "fp32"
+    assert explicit_fp16.fallback_reason
 
 
 def test_streaming_text_dataset_and_tuple_collate(tmp_path: Path):
@@ -124,3 +128,46 @@ def test_dataloader_shuffle_is_reproducible():
     second = list(islice(build_dataloader(config, dataset=dataset, vocab_size=32), 3))
     for left, right in zip(first, second):
         assert torch.equal(left["input_ids"], right["input_ids"])
+
+
+def test_bf16_probe_is_cached(monkeypatch):
+    import speedtronic.precision as precision
+
+    calls = {"count": 0}
+    monkeypatch.setattr(
+        torch.cuda,
+        "is_bf16_supported",
+        lambda: calls.__setitem__("count", calls["count"] + 1) or False,
+    )
+    precision._cuda_bf16_supported.cache_clear()
+    try:
+        assert precision._cuda_bf16_supported() is False
+        assert precision._cuda_bf16_supported() is False
+        assert calls["count"] == 1
+    finally:
+        precision._cuda_bf16_supported.cache_clear()
+
+
+def test_iterable_dataset_shuffle_warns():
+    class Stream(torch.utils.data.IterableDataset):
+        def __iter__(self):
+            yield {
+                "input_ids": torch.zeros(2, dtype=torch.long),
+                "labels": torch.zeros(2, dtype=torch.long),
+            }
+
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(
+        micro_batch_size=1,
+        block_size=2,
+        num_workers=0,
+        pin_memory=False,
+        shuffle=True,
+        drop_last=False,
+        seed=1,
+    )
+    with pytest.warns(RuntimeWarning, match="shuffle"):
+        from speedtronic.data import build_dataloader
+
+        build_dataloader(config, dataset=Stream(), vocab_size=4)

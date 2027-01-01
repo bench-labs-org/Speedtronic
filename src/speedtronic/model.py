@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -48,6 +49,12 @@ class GPTConfig:
             raise ValueError("n_head must be divisible by n_kv_head")
         if self.d_model % self.n_head != 0:
             raise ValueError("d_model must be divisible by n_head")
+        if (self.d_model // self.n_head) % 2 != 0:
+            raise ValueError("head dimension must be even for RoPE")
+        if not math.isfinite(float(self.rope_base)) or self.rope_base <= 0:
+            raise ValueError("rope_base must be a positive finite number")
+        if not 0 <= self.dropout < 1:
+            raise ValueError("dropout must be in [0, 1)")
 
 
 class RMSNorm(nn.Module):
@@ -185,8 +192,8 @@ class CausalSelfAttention(nn.Module):
 class SwiGLU(nn.Module):
     def __init__(self, config: GPTConfig) -> None:
         super().__init__()
-        hidden_dim = int(config.d_ff * (2 / 3))
-        # Round to a multiple of the head dimension for tensor-core friendly
+        hidden_dim = max(1, int(config.d_ff * (2 / 3)))
+        # Round to a multiple of the head count for tensor-core friendly
         # shapes while preserving the requested approximate width.
         hidden_dim = ((hidden_dim + config.n_head - 1) // config.n_head) * config.n_head
         self.gate_proj = nn.Linear(config.d_model, hidden_dim, bias=False)

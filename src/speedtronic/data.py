@@ -9,6 +9,7 @@ into memory, and callers may provide any PyTorch ``Dataset``/tokenizer through
 from __future__ import annotations
 
 import codecs
+import warnings
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -272,9 +273,15 @@ def build_dataloader(
     requested_pin = getattr(config, "pin_memory", None)
     pin = bool(pin_memory_device if requested_pin is None else requested_pin)
     shuffle = bool(getattr(config, "shuffle", False))
-    if isinstance(dataset, IterableDataset):
+    if isinstance(dataset, IterableDataset) and shuffle:
         # PyTorch does not support shuffling an IterableDataset through the
         # DataLoader sampler; callers can implement shuffling in their stream.
+        warnings.warn(
+            "data.shuffle=True is ignored for IterableDataset streams such as "
+            "TextFileTokenDataset; shuffle inside the dataset instead",
+            RuntimeWarning,
+            stacklevel=2,
+        )
         shuffle = False
     kwargs: dict[str, Any] = {
         "batch_size": int(config.micro_batch_size),

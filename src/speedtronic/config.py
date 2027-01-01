@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 import os
 import re
 import types
@@ -58,6 +59,14 @@ class ModelConfig:
             raise ConfigError("model.n_head must be divisible by model.n_kv_head")
         if self.d_model % self.n_head != 0:
             raise ConfigError("model.d_model must be divisible by model.n_head")
+        if (self.d_model // self.n_head) % 2 != 0:
+            raise ConfigError("model head dimension must be even for RoPE")
+        if (
+            not isinstance(self.rope_base, (int, float))
+            or not math.isfinite(self.rope_base)
+            or self.rope_base <= 0
+        ):
+            raise ConfigError("model.rope_base must be a positive finite number")
         if not 0 <= self.dropout < 1:
             raise ConfigError("model.dropout must be in [0, 1)")
 
@@ -86,8 +95,11 @@ class DataConfig:
     drop_last: bool = True
     seed: int | None = None
     max_steps: int | None = None
+    token_weighted_loss: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.token_weighted_loss, bool):
+            raise ConfigError("data.token_weighted_loss must be a boolean")
         if self.micro_batch_size <= 0 or self.target_batch_size <= 0:
             raise ConfigError("batch sizes must be positive")
         if self.target_batch_size < self.micro_batch_size:
@@ -127,8 +139,11 @@ class OptimizerConfig:
     muon_ns_steps: int = 5
     muon_norm_eps: float = 1e-8
     muon_eps: float = 1e-7
+    finite_check: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.finite_check, bool):
+            raise ConfigError("optimizer.finite_check must be a boolean")
         self.name = str(self.name).strip().lower()
         if self.name not in {"adamw", "muon"}:
             raise ConfigError("optimizer.name must be 'adamw' or 'muon'")
@@ -465,10 +480,15 @@ class SpeedtronicConfig:
         if self.data.block_size is None or self.data.block_size <= 0:
             raise ConfigError("data.block_size must be positive")
         if self.data.block_size > self.model.max_seq_len:
-            # The reference model can handle shorter sequences, so this is a
-            # warning-worthy configuration rather than a hard failure.  Keep
-            # it valid for custom models.
-            pass
+            raise ConfigError(
+                f"data.block_size={self.data.block_size} exceeds "
+                f"model.max_seq_len={self.model.max_seq_len}"
+            )
+        if self.data.vocab_size != self.model.vocab_size:
+            raise ConfigError(
+                f"data.vocab_size={self.data.vocab_size} must match "
+                f"model.vocab_size={self.model.vocab_size}"
+            )
         if self.scheduler.max_steps > 0 and self.run.max_steps > 0:
             # A scheduler longer than the run is valid; it simply keeps the
             # final schedule point beyond this invocation.

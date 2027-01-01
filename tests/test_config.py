@@ -91,3 +91,16 @@ def test_conflicting_run_alias_and_nested_value_are_rejected():
 def test_default_output_dir_uses_run_name():
     config = SpeedtronicConfig.from_dict({"run": {"name": "my run", "max_steps": 1}})
     assert config.run.output_dir == "runs/my-run"
+
+
+def test_dimension_fallbacks_are_rejected_early():
+    with pytest.raises(ConfigError, match="rope_base"):
+        SpeedtronicConfig.from_dict({"model": {"rope_base": 0}})
+    with pytest.raises(ConfigError, match="block_size"):
+        SpeedtronicConfig.from_dict({"model": {"max_seq_len": 4}, "data": {"block_size": 8}})
+    with pytest.raises(ConfigError, match="vocab_size"):
+        SpeedtronicConfig.from_dict({"model": {"vocab_size": 32}, "data": {"vocab_size": 16}})
+    with pytest.raises(ConfigError, match="token_weighted_loss"):
+        SpeedtronicConfig.from_dict({"data": {"token_weighted_loss": "yes"}})
+    with pytest.raises(ConfigError, match="finite_check"):
+        SpeedtronicConfig.from_dict({"optimizer": {"finite_check": "yes"}})

@@ -104,6 +104,7 @@ class Trainer:
         self._deferred_coordinator_state: dict[str, Any] | None = None
         self._deferred_scaler_state: dict[str, Any] | None = None
         self._last_checkpoint_step = -1
+        self._last_skip_reason: str | None = None
         self.shape_report = shape_report
         self._shape_validated = shape_report is not None
         self._ooo_scheduler: StageStreamScheduler | None = None
@@ -193,6 +194,19 @@ class Trainer:
         if isinstance(batch, (tuple, list)) and len(batch) > 1:
             return batch[1] if isinstance(batch[1], torch.Tensor) else None
         return None
+
+    @staticmethod
+    def _label_token_count(batch: Any) -> int | None:
+        labels = Trainer._batch_labels(batch)
+        if labels is None:
+            return None
+        return int((labels != -100).sum().item())
+
+    def _grads_are_finite(self) -> bool:
+        for parameter in self.model.parameters():
+            if parameter.grad is not None and not bool(torch.isfinite(parameter.grad).all()):
+                return False
+        return True
 
     @classmethod
     def _loss_from_logits(cls, output: Any, batch: Any) -> torch.Tensor | None:
@@ -307,24 +321,37 @@ class Trainer:
         scaler = getattr(self, "_scaler", None)
         loss_value = loss.detach()
         backward_loss = loss if loss_scale == 1.0 else loss * loss_scale
+        optimizer_config = getattr(self.config, "optimizer", None)
+        finite_check = bool(getattr(optimizer_config, "finite_check", False))
+        grad_clip = getattr(optimizer_config, "grad_clip", None)
         if final_microbatch:
             if scaler is not None:
                 scaler.scale(backward_loss).backward()
-                grad_clip = getattr(getattr(self.config, "optimizer", None), "grad_clip", None)
+                scaler.unscale_(self.optimizer)
+                if finite_check and not self._grads_are_finite():
+                    self._last_step_applied = False
+                    self._last_skip_reason = "non_finite_gradient"
+                    self.optimizer.zero_grad(set_to_none=True)
+                    return loss_value
                 if grad_clip is not None:
-                    scaler.unscale_(self.optimizer)
                     torch.nn.utils.clip_grad_norm_(self.model.parameters(), grad_clip)
                 scale_before = scaler.get_scale()
                 scaler.step(self.optimizer)
                 scaler.update()
                 self._last_step_applied = scaler.get_scale() >= scale_before
+                self._last_skip_reason = None if self._last_step_applied else "grad_scaler_overflow"
             else:
                 backward_loss.backward()
-                grad_clip = getattr(getattr(self.config, "optimizer", None), "grad_clip", None)
+                if finite_check and not self._grads_are_finite():
+                    self._last_step_applied = False
+                    self._last_skip_reason = "non_finite_gradient"
+                    self.optimizer.zero_grad(set_to_none=True)
+                    return loss_value
                 if grad_clip is not None:
                     torch.nn.utils.clip_grad_norm_(self.model.parameters(), grad_clip)
                 self.optimizer.step()
                 self._last_step_applied = True
+                self._last_skip_reason = None
             self.optimizer.zero_grad(set_to_none=True)
             return loss_value
         if scaler is not None:
@@ -466,19 +493,54 @@ class Trainer:
                 ),
             },
         )
+        token_weighted = bool(
+            getattr(getattr(self.config, "data", None), "token_weighted_loss", False)
+        )
+        finite_check = bool(getattr(getattr(self.config, "optimizer", None), "finite_check", False))
+        consecutive_skips = 0
         try:
             while self.step < target_step:
                 loss_total: torch.Tensor | None = None
                 batch_count = 0
                 step_samples = 0
                 step_tokens = 0
+                skip_reason: str | None = None
+                self._last_step_applied = True
+                staged_batches: list[Any] | None = None
+                loss_weights: list[float] | None = None
+                if token_weighted:
+                    staged_batches = []
+                    for _ in range(self.accumulation_steps):
+                        staged_batch = next(batches)
+                        self._micro_batches_consumed += 1
+                        size, tokens = self._batch_size_and_tokens(staged_batch)
+                        step_samples += size
+                        step_tokens += tokens
+                        staged_batches.append(staged_batch)
+                    batch_count = len(staged_batches)
+                    counts = [self._label_token_count(item) for item in staged_batches]
+                    total_count = sum(count for count in counts if count is not None)
+                    if total_count <= 0:
+                        loss_weights = [1.0 / len(staged_batches)] * len(staged_batches)
+                    else:
+                        loss_weights = [
+                            (count if count is not None else 0) / total_count for count in counts
+                        ]
                 for micro_index in range(self.accumulation_steps):
-                    batch = next(batches)
-                    self._micro_batches_consumed += 1
-                    size, tokens = self._batch_size_and_tokens(batch)
+                    if staged_batches is not None and loss_weights is not None:
+                        batch = staged_batches[micro_index]
+                        loss_scale = loss_weights[micro_index]
+                    else:
+                        batch = next(batches)
+                        self._micro_batches_consumed += 1
+                        size, tokens = self._batch_size_and_tokens(batch)
+                        step_samples += size
+                        step_tokens += tokens
+                        batch_count += 1
+                        loss_scale = 1.0 / self.accumulation_steps
+                    if skip_reason is not None:
+                        continue
                     batch = self._move_batch(batch)
-                    step_samples += size
-                    step_tokens += tokens
                     if self._ooo_scheduler is not None:
                         self._ooo_scheduler.begin()
                     try:
@@ -489,19 +551,32 @@ class Trainer:
                             self._ooo_scheduler.finish()
                     if loss.ndim != 0:
                         loss = loss.mean()
+                    if finite_check and not bool(torch.isfinite(loss.detach()).all()):
+                        skip_reason = "non_finite_loss"
+                        continue
                     loss_value = self._optimizer_step(
                         loss,
                         micro_index == self.accumulation_steps - 1,
-                        loss_scale=1.0 / self.accumulation_steps,
+                        loss_scale=loss_scale,
                     )
-                    loss_total = loss_value if loss_total is None else loss_total + loss_value
-                    batch_count += 1
-                if not self._last_step_applied:
+                    weighted_loss = loss_value * loss_scale if token_weighted else loss_value
+                    loss_total = weighted_loss if loss_total is None else loss_total + weighted_loss
+                if skip_reason is not None or not self._last_step_applied:
+                    reason = skip_reason or self._last_skip_reason or "grad_scaler_overflow"
+                    if skip_reason is not None:
+                        self.optimizer.zero_grad(set_to_none=True)
+                    consecutive_skips += 1
                     self.logger.emit(
                         "optimizer_step_skipped",
-                        {"step": self.step + 1, "reason": "grad_scaler_overflow"},
+                        {"step": self.step + 1, "reason": reason},
                     )
+                    if consecutive_skips > 10:
+                        raise RuntimeError(
+                            f"optimizer step skipped {consecutive_skips} times in a row "
+                            f"({reason}); aborting instead of looping forever"
+                        )
                     continue
+                consecutive_skips = 0
                 self.samples += step_samples
                 self.tokens += step_tokens
                 self.step += 1
@@ -512,11 +587,12 @@ class Trainer:
                     if weights_replaced:
                         self._reset_inner_optimizer_if_needed()
                 current_lr = self.optimizer.param_groups[0].get("lr", 0.0)
-                final_loss = (
-                    float((loss_total / self.accumulation_steps).item())
-                    if loss_total is not None
-                    else None
-                )
+                if loss_total is None:
+                    final_loss = None
+                elif token_weighted:
+                    final_loss = float(loss_total.item())
+                else:
+                    final_loss = float((loss_total / self.accumulation_steps).item())
                 elapsed_now = max(time.perf_counter() - started, 1e-9)
                 completed = self.step - start_step
                 remaining = max(target_step - self.step, 0)

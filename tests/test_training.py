@@ -297,3 +297,132 @@ def test_resume_matches_uninterrupted_training(tmp_path):
     )
     for key, value in continuous_model.state_dict().items():
         assert torch.allclose(resumed_model.state_dict()[key], value, atol=1e-7), key
+
+
+def test_finite_check_skips_non_finite_loss_and_recovers(capsys):
+    class Flaky(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.value = torch.nn.Parameter(torch.tensor(1.0))
+            self.calls = 0
+
+        def forward(self, input_ids, labels=None, attention_mask=None):
+            self.calls += 1
+            if self.calls == 1:
+                return self.value * float("inf")
+            return (self.value - 2.0) ** 2
+
+    config = SpeedtronicConfig.from_dict(
+        {
+            "optimizer": {"finite_check": True},
+            "data": {"micro_batch_size": 1, "target_batch_size": 1},
+            "precision": {"mode": "fp32"},
+        }
+    )
+    model = Flaky()
+    trainer = Trainer(
+        model,
+        torch.optim.SGD(model.parameters(), lr=0.1),
+        [{"input_ids": torch.zeros(1, dtype=torch.long)} for _ in range(4)],
+        device="cpu",
+        config=config,
+        max_steps=1,
+    )
+    result = trainer.fit()
+    assert result.steps == 1
+    assert model.calls == 2
+    assert torch.isfinite(model.value)
+    output = capsys.readouterr()
+    assert "non_finite_loss" in output.out + output.err
+
+
+def test_finite_check_skips_non_finite_gradient():
+    class BadGrad(torch.autograd.Function):
+        @staticmethod
+        def forward(ctx, value, fail):
+            ctx.fail = fail
+            return value * 0.0 + 1.0
+
+        @staticmethod
+        def backward(ctx, grad_output):
+            if ctx.fail:
+                return grad_output * float("inf"), None
+            return grad_output, None
+
+    class OnceBad(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.value = torch.nn.Parameter(torch.tensor(1.0))
+            self.calls = 0
+
+        def forward(self, input_ids, labels=None, attention_mask=None):
+            self.calls += 1
+            return BadGrad.apply(self.value, self.calls == 1)
+
+    config = SpeedtronicConfig.from_dict(
+        {
+            "optimizer": {"finite_check": True},
+            "data": {"micro_batch_size": 1, "target_batch_size": 1},
+            "precision": {"mode": "fp32"},
+        }
+    )
+    model = OnceBad()
+    result = Trainer(
+        model,
+        torch.optim.SGD(model.parameters(), lr=0.1),
+        [{"input_ids": torch.zeros(1, dtype=torch.long)} for _ in range(3)],
+        device="cpu",
+        config=config,
+        max_steps=1,
+    ).fit()
+    assert result.steps == 1
+    assert model.calls == 2
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_token_weighted_accumulation_uses_valid_token_counts(weighted):
+    class MeanLabelModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.value = torch.nn.Parameter(torch.tensor(0.0))
+
+        def forward(self, input_ids, labels=None, attention_mask=None):
+            valid = labels[labels != -100]
+            target = valid.float().mean()
+            return (self.value - target) ** 2
+
+    config = SpeedtronicConfig.from_dict(
+        {
+            "data": {
+                "micro_batch_size": 1,
+                "target_batch_size": 2,
+                "token_weighted_loss": weighted,
+            },
+            "precision": {"mode": "fp32"},
+        }
+    )
+    batches = [
+        {
+            "input_ids": torch.zeros(1, 1, dtype=torch.long),
+            "labels": torch.tensor([[1.0]]),
+        },
+        {
+            "input_ids": torch.zeros(1, 3, dtype=torch.long),
+            "labels": torch.tensor([[3.0, 3.0, 3.0]]),
+        },
+    ]
+    model = MeanLabelModel()
+    result = Trainer(
+        model,
+        torch.optim.SGD(model.parameters(), lr=0.1),
+        batches,
+        device="cpu",
+        config=config,
+        max_steps=1,
+    ).fit()
+    if weighted:
+        assert model.value.item() == pytest.approx(0.5)
+        assert result.final_loss == pytest.approx(7.0)
+    else:
+        assert model.value.item() == pytest.approx(0.4)
+        assert result.final_loss == pytest.approx(5.0)
