@@ -282,3 +282,73 @@ def test_v2_muon_runtime_smoke(tmp_path):
     )
     assert isinstance(optimizer, HybridOptimizer)
     assert math.isfinite(float(next(iter(optimizer.param_groups))["lr"]))
+
+
+def test_cautious_closure_gradients_are_visible_to_base_optimizer():
+    model = nn.Linear(2, 2)
+    before = model.weight.detach().clone()
+    optimizer = CautiousOptimizer(torch.optim.SGD(model.parameters(), lr=0.1))
+
+    def closure():
+        optimizer.zero_grad()
+        loss = (model(torch.ones(1, 2)) ** 2).sum()
+        loss.backward()
+        return loss
+
+    loss = optimizer.step(closure)
+    assert loss is not None and torch.isfinite(loss)
+    assert not torch.equal(model.weight, before)
+
+
+def test_cautious_native_adamw_keeps_standard_state_and_finite_updates():
+    torch.manual_seed(0)
+    parameter = nn.Parameter(torch.randn(4, 4))
+    optimizer = CautiousOptimizer(torch.optim.AdamW([parameter], lr=0.05, weight_decay=0.1))
+    for _ in range(3):
+        parameter.grad = torch.randn_like(parameter)
+        optimizer.step()
+    state = optimizer.state[parameter]
+    assert {"step", "exp_avg", "exp_avg_sq"} <= set(state)
+    assert torch.isfinite(parameter).all()
+
+
+def test_cautious_hybrid_muon_updates_both_branches():
+    model = ReferenceTransformer(
+        vocab_size=16,
+        block_size=8,
+        n_layer=1,
+        n_head=4,
+        n_kv_head=2,
+        d_model=16,
+        d_ff=32,
+    )
+    config = SpeedtronicConfig.from_dict(
+        {"optimizer": {"name": "muon", "cautious": True, "muon_plus": True}}
+    )
+    optimizer = build_optimizer(model, config, torch.device("cpu"))
+    assert isinstance(optimizer, CautiousOptimizer)
+    before = [parameter.detach().clone() for parameter in model.parameters()]
+    batch = torch.randint(0, 16, (2, 8))
+    loss = model(batch, labels=batch)["loss"]
+    loss.backward()
+    optimizer.step()
+    assert all(torch.isfinite(parameter).all() for parameter in model.parameters())
+    assert any(not torch.equal(old, new) for old, new in zip(before, model.parameters()))
+
+
+def test_muon_validates_bounds_and_forwards_eps():
+    parameter = nn.Parameter(torch.randn(3, 3))
+    with pytest.raises(ValueError):
+        Muon([parameter], lr=0)
+    with pytest.raises(ValueError):
+        Muon([parameter], momentum=1.0)
+    with pytest.raises(ValueError):
+        Muon([parameter], eps=0)
+    with pytest.raises(ValueError):
+        Muon([parameter], norm_eps=0)
+    with pytest.raises(ConfigError):
+        SpeedtronicConfig.from_dict({"optimizer": {"name": "muon", "muon_eps": 0.0}})
+    config = SpeedtronicConfig.from_dict({"optimizer": {"name": "muon", "muon_eps": 0.001}})
+    hybrid = build_optimizer(nn.Linear(4, 4), config, torch.device("cpu"))
+    muon_group = next(group for group in hybrid.param_groups if group["algorithm"] == "muon")
+    assert muon_group["eps"] == 0.001

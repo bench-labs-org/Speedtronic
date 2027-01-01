@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -206,6 +207,88 @@ def route_parameters(model: nn.Module) -> ParameterRouting:
     return ParameterRouting(muon=muon, adamw=adamw, skipped=skipped)
 
 
+def _cautious_adamw_parameter_update(
+    parameter: torch.Tensor,
+    state: dict[str, Any],
+    *,
+    lr: float,
+    betas: tuple[float, float],
+    eps: float,
+    weight_decay: float,
+) -> None:
+    """Apply one native canonical-cautious AdamW update without snapshots."""
+
+    grad = parameter.grad
+    if grad is None:
+        return
+    if grad.is_sparse:
+        raise RuntimeError("cautious AdamW does not support sparse gradients")
+    if not state:
+        state["step"] = torch.tensor(0.0, dtype=torch.float32)
+        state["exp_avg"] = torch.zeros_like(parameter, memory_format=torch.preserve_format)
+        state["exp_avg_sq"] = torch.zeros_like(parameter, memory_format=torch.preserve_format)
+    beta1, beta2 = betas
+    step_tensor = state["step"]
+    if isinstance(step_tensor, torch.Tensor):
+        step_tensor.add_(1)
+        step = float(step_tensor.item())
+    else:
+        step = float(step_tensor) + 1.0
+        state["step"] = torch.tensor(step, dtype=torch.float32)
+    exp_avg = state["exp_avg"]
+    exp_avg_sq = state["exp_avg_sq"]
+    exp_avg.mul_(beta1).add_(grad, alpha=1.0 - beta1)
+    exp_avg_sq.mul_(beta2).addcmul_(grad, grad, value=1.0 - beta2)
+    bias_correction1 = 1.0 - beta1**step
+    bias_correction2 = 1.0 - beta2**step
+    denom = exp_avg_sq.sqrt().div_(math.sqrt(bias_correction2)).add_(eps)
+    update = exp_avg.div(denom)
+    mask = ((update * grad) > 0).to(dtype=update.dtype)
+    scale = mask / mask.mean().clamp(min=1e-3)
+    if weight_decay:
+        parameter.mul_(1.0 - lr * weight_decay)
+    parameter.add_(update * scale, alpha=-lr / bias_correction1)
+
+
+def _cautious_muon_parameter_update(
+    parameter: torch.Tensor,
+    state: dict[str, Any],
+    *,
+    group: Mapping[str, Any],
+) -> None:
+    if parameter.grad is None:
+        return
+    if parameter.ndim != 2:
+        raise ValueError("Muon only accepts 2-D parameters")
+    if parameter.grad.is_sparse:
+        raise RuntimeError("Muon does not support sparse gradients")
+    if parameter.grad.is_complex():
+        raise TypeError("Muon does not support complex parameters")
+    lr = float(group["lr"])
+    momentum = float(group["momentum"])
+    nesterov = bool(group.get("nesterov", True))
+    gradient = parameter.grad
+    if "momentum_buffer" not in state:
+        state["momentum_buffer"] = torch.zeros_like(parameter, dtype=torch.float32)
+    state["step"] = int(state.get("step", 0)) + 1
+    buffer = state["momentum_buffer"]
+    buffer.mul_(momentum).add_(gradient.float(), alpha=1.0 - momentum)
+    if nesterov:
+        direction = torch.lerp(gradient.float(), buffer, momentum)
+    else:
+        direction = buffer
+    update = newton_schulz(direction, steps=int(group["ns_steps"]), eps=float(group["eps"]))
+    if bool(group.get("muon_plus")):
+        update = post_polar_normalize(update, eps=float(group["norm_eps"]))
+    scale = max(1.0, parameter.shape[0] / parameter.shape[1]) ** 0.5
+    mask = ((update.float() * gradient.float()) > 0).to(dtype=update.dtype)
+    rescaled = mask / mask.mean().clamp(min=1e-3)
+    weight_decay = float(group.get("weight_decay", 0.0))
+    if weight_decay:
+        parameter.mul_(1.0 - lr * weight_decay)
+    parameter.add_(update.to(dtype=parameter.dtype) * rescaled, alpha=-lr * scale)
+
+
 class Muon(Optimizer):
     """A pure-PyTorch Muon optimizer for routed 2-D parameter groups."""
 
@@ -253,7 +336,7 @@ class Muon(Optimizer):
         for group in self.param_groups:
             lr = float(group["lr"])
             momentum = float(group["momentum"])
-            nesterov = bool(group["nesterov"])
+            nesterov = bool(group.get("nesterov", True))
             ns_steps = int(group["ns_steps"])
             weight_decay = float(group["weight_decay"])
             norm_eps = float(group["norm_eps"])
@@ -419,6 +502,25 @@ class HybridOptimizer(Optimizer):
             self._adam.step()
         return loss
 
+    @torch.no_grad()
+    def cautious_step(self) -> None:
+        """Native canonical-cautious step over both algorithm branches."""
+        for group in self.param_groups:
+            if group.get("algorithm") == "muon":
+                for parameter in group["params"]:
+                    _cautious_muon_parameter_update(parameter, self.state[parameter], group=group)
+            elif group.get("algorithm") == "adamw":
+                for parameter in group["params"]:
+                    state = self.state.setdefault(parameter, {})
+                    _cautious_adamw_parameter_update(
+                        parameter,
+                        state,
+                        lr=float(group["lr"]),
+                        betas=tuple(group["betas"]),
+                        eps=float(group["eps"]),
+                        weight_decay=float(group.get("weight_decay", 0.0)),
+                    )
+
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         super().load_state_dict(state_dict)
         for group in self.param_groups:
@@ -456,8 +558,43 @@ class CautiousOptimizer(Optimizer):
         # GradScaler must unscale this facade before the base step is called.
         self._step_supports_amp_scaling = False
 
+    @staticmethod
+    def _native_adamw_supported(base: torch.optim.AdamW) -> bool:
+        if base.defaults.get("amsgrad") or base.defaults.get("maximize"):
+            return False
+        for group in base.param_groups:
+            if group.get("amsgrad") or group.get("maximize"):
+                return False
+            if group.get("capturable") or group.get("differentiable"):
+                return False
+        return True
+
     @torch.no_grad()
     def step(self, closure: Any | None = None) -> Any:
+        # Run the closure once up front so gradients are available before any
+        # snapshot or native update.  This also fixes arbitrary base
+        # optimizers whose closure only computes gradients during step().
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+        base = self.base
+        if isinstance(base, torch.optim.AdamW) and self._native_adamw_supported(base):
+            for group in base.param_groups:
+                for parameter in group["params"]:
+                    state = base.state.setdefault(parameter, {})
+                    _cautious_adamw_parameter_update(
+                        parameter,
+                        state,
+                        lr=float(group["lr"]),
+                        betas=tuple(group["betas"]),
+                        eps=float(group["eps"]),
+                        weight_decay=float(group.get("weight_decay", 0.0)),
+                    )
+            return loss
+        if isinstance(base, HybridOptimizer):
+            base.cautious_step()
+            return loss
         before: dict[torch.Tensor, tuple[torch.Tensor, dict[str, Any]]] = {}
         original_weight_decay: dict[int, float] = {}
         for group in self.param_groups:
@@ -468,7 +605,7 @@ class CautiousOptimizer(Optimizer):
                 if parameter.grad is not None:
                     before[parameter] = (parameter.detach().clone(), group)
         try:
-            loss = self.base.step(closure)
+            base_loss = base.step(None)
         finally:
             for group in self.param_groups:
                 if id(group) in original_weight_decay:
@@ -481,7 +618,7 @@ class CautiousOptimizer(Optimizer):
             weight_decay = original_weight_decay.get(id(group), 0.0)
             decayed = old_value * (1.0 - lr * weight_decay) if weight_decay else old_value
             parameter.copy_(decayed - direction * scale)
-        return loss
+        return loss if closure is not None else base_loss
 
     def zero_grad(self, set_to_none: bool = True) -> None:
         self.base.zero_grad(set_to_none=set_to_none)
