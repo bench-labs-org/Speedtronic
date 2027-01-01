@@ -25,6 +25,10 @@ class HubUnavailable(HubError):
     pass
 
 
+class HubPrivacyError(HubError):
+    pass
+
+
 @dataclass(frozen=True)
 class GlobalMetadata:
     outer_step: int
@@ -63,6 +67,12 @@ def _safe_remote_path(remote_path: str) -> str:
     ):
         raise HubError(f"unsafe remote path: {remote_path!r}")
     return path.as_posix()
+
+
+def _check_global_model_file(remote_path: str) -> None:
+    normalized = _safe_remote_path(remote_path)
+    if not normalized.startswith("global/") or not normalized.endswith(".safetensors"):
+        raise HubError(f"global metadata points outside allowed model files: {remote_path!r}")
 
 
 class HubClient:
@@ -126,12 +136,30 @@ class HubClient:
         ) from last_error
 
     def create_repo(self, *, private: bool = True) -> Any:
-        return self._retry(
+        result = self._retry(
             "create repository",
             lambda: self.api.create_repo(
                 self.repo_id, repo_type="model", private=private, exist_ok=True
             ),
         )
+        if private:
+            self.verify_private_repo()
+        return result
+
+    def verify_private_repo(self) -> None:
+        """Refuse to publish weights to an existing public repository."""
+
+        if not hasattr(self.api, "repo_info"):
+            return
+        info = self._retry(
+            "verify repository privacy",
+            lambda: self.api.repo_info(self.repo_id, repo_type="model"),
+        )
+        private = getattr(info, "private", None)
+        if private is not True:
+            raise HubPrivacyError(
+                f"repository {self.repo_id!r} is not private; refusing to publish model weights"
+            )
 
     def add_collaborator(self, username: str, permission: str = "write") -> Any:
         if permission not in {"read", "write", "admin"}:
@@ -284,6 +312,7 @@ class HubClient:
     ) -> Path:
         metadata = metadata or self.global_metadata()
         remote = metadata.model_file if metadata else "global/latest.safetensors"
+        _check_global_model_file(remote)
         return self.download(remote, local_path)
 
     def publish_global(
@@ -356,4 +385,11 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-__all__ = ["GlobalMetadata", "HubClient", "HubError", "HubTransport", "HubUnavailable"]
+__all__ = [
+    "GlobalMetadata",
+    "HubClient",
+    "HubError",
+    "HubPrivacyError",
+    "HubTransport",
+    "HubUnavailable",
+]

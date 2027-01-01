@@ -1,9 +1,16 @@
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 import torch
 
-from speedtronic.distributed.hub import HubClient
+from speedtronic.distributed.hub import (
+    GlobalMetadata,
+    HubClient,
+    HubError,
+    HubPrivacyError,
+)
 from speedtronic.distributed.outer import MasterOuterLoop
 from speedtronic.distributed.tensors import load_safetensors
 
@@ -11,13 +18,13 @@ from speedtronic.distributed.tensors import load_safetensors
 class FakeApi:
     def __init__(self) -> None:
         self.files: dict[str, bytes] = {}
-        self.collaborators: list[tuple[str, str]] = []
+        self.repo_private = True
 
     def create_repo(self, *args, **kwargs):
         return None
 
-    def add_collaborator(self, username, **kwargs):
-        self.collaborators.append((username, kwargs["permission"]))
+    def repo_info(self, *args, **kwargs):
+        return SimpleNamespace(private=self.repo_private)
 
     def list_repo_files(self, *args, **kwargs):
         return list(self.files)
@@ -36,7 +43,8 @@ def test_hub_transport_round_trip(tmp_path: Path):
     api = FakeApi()
     hub = HubClient("org/run", api=api, cache_dir=tmp_path / "cache", retry_attempts=1)
     hub.create_repo()
-    hub.add_collaborator("alice")
+    with pytest.raises(HubError):
+        hub.add_collaborator("alice")
     state = {"weight": torch.tensor([1.0, 2.0])}
     hub.publish_global(state, outer_step=0, work_dir=tmp_path / "outgoing")
     assert hub.global_metadata().outer_step == 0
@@ -50,7 +58,14 @@ def test_hub_transport_round_trip(tmp_path: Path):
         work_dir=tmp_path / "outgoing",
     )
     assert hub.delta_paths() == ["nodes/node-a/delta_1.safetensors"]
-    assert api.collaborators == [("alice", "write")]
+
+
+def test_hub_refuses_existing_public_repository(tmp_path: Path):
+    api = FakeApi()
+    api.repo_private = False
+    hub = HubClient("org/run", api=api, cache_dir=tmp_path / "cache", retry_attempts=1)
+    with pytest.raises(HubPrivacyError):
+        hub.create_repo()
 
 
 def test_master_skips_corrupt_delta_and_persists_processed_set(tmp_path: Path):
@@ -96,6 +111,36 @@ def test_master_ignores_stale_and_duplicate_node_deltas(tmp_path: Path):
     )
     loop.outer_step = 1
     assert loop.sync_once() == 1
+    assert torch.equal(loop.global_state["w"], torch.zeros(2))
+
+
+def test_hub_rejects_model_file_outside_global_prefix(tmp_path: Path):
+    api = FakeApi()
+    hub = HubClient("org/run", api=api, cache_dir=tmp_path / "cache", retry_attempts=1)
+    metadata = GlobalMetadata(outer_step=1, updated_at="now", model_file="../escape.safetensors")
+    with pytest.raises(HubError):
+        hub.download_global(tmp_path / "out.safetensors", metadata)
+
+
+def test_master_rejects_non_finite_delta(tmp_path: Path):
+    api = FakeApi()
+    hub = HubClient("org/run", api=api, cache_dir=tmp_path / "cache", retry_attempts=1)
+    hub.publish_global({"w": torch.zeros(2)}, outer_step=0, work_dir=tmp_path / "out")
+    hub.upload_delta(
+        {"w": torch.tensor([float("nan"), 1.0])},
+        node_id="a",
+        local_step=1,
+        base_outer_step=0,
+        work_dir=tmp_path / "out",
+    )
+    loop = MasterOuterLoop(
+        hub,
+        {"w": torch.zeros(2)},
+        node_state_dir=tmp_path / "state",
+        outer_lr=0.1,
+        outer_momentum=0.9,
+    )
+    assert loop.sync_once() == 0
     assert torch.equal(loop.global_state["w"], torch.zeros(2))
 
 

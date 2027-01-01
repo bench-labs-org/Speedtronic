@@ -13,7 +13,7 @@ from typing import Any
 
 import torch
 
-from .hub import GlobalMetadata, HubClient
+from .hub import GlobalMetadata, HubClient, HubPrivacyError
 from .outer import MasterOuterLoop
 from .tensors import compute_pseudo_gradient, cpu_state_dict, load_safetensors
 
@@ -75,6 +75,13 @@ class DumbDiLoCoCoordinator:
         self.node_id = str(
             configured_node_id or os.getenv("HF_USERNAME") or os.getenv("USER") or "local"
         )
+        if (
+            not self.node_id
+            or self.node_id in {".", ".."}
+            or "/" in self.node_id
+            or "\\" in self.node_id
+        ):
+            raise ValueError("DumbDiLoCo node_id must be a non-empty path-safe identifier")
         self.role = str(config.role).lower()
         self.inner_steps = int(config.inner_steps)
         self.poll_interval = float(config.poll_interval)
@@ -228,6 +235,8 @@ class DumbDiLoCoCoordinator:
     def _start_master(self) -> None:
         try:
             self.hub.create_repo(private=True)
+        except HubPrivacyError:
+            raise
         except Exception as exc:
             # Keep the local inner loop alive; the background outer poller will
             # retry repository access on its next interval.
