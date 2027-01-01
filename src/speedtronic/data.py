@@ -8,6 +8,7 @@ into memory, and callers may provide any PyTorch ``Dataset``/tokenizer through
 
 from __future__ import annotations
 
+import codecs
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -102,31 +103,53 @@ class TextFileTokenDataset(IterableDataset[dict[str, torch.Tensor]]):
             result = result.tolist()
         return [int(token) for token in result]
 
-    def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
-        carry: list[int] = []
+    def _worker_bounds(self) -> tuple[int, int]:
         worker = get_worker_info()
         worker_id = worker.id if worker is not None else 0
         worker_count = worker.num_workers if worker is not None else 1
-        block_index = 0
-        with self.path.open("r", encoding="utf-8") as handle:
-            while True:
-                chunk = handle.read(self.block_size * 4)
-                if not chunk:
+        size = self.path.stat().st_size
+        if worker_count <= 1:
+            return 0, size
+        boundaries = [0]
+        with self.path.open("rb") as handle:
+            for index in range(1, worker_count):
+                approximate = size * index // worker_count
+                handle.seek(approximate)
+                handle.readline()
+                boundaries.append(min(handle.tell(), size))
+        boundaries.append(size)
+        return boundaries[worker_id], boundaries[worker_id + 1]
+
+    def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
+        carry: list[int] = []
+        start, end = self._worker_bounds()
+        remaining = end - start
+        if remaining <= 0:
+            return
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        chunk_size = max(8192, self.block_size * 4)
+        with self.path.open("rb") as handle:
+            handle.seek(start)
+            while remaining > 0:
+                raw = handle.read(min(chunk_size, remaining))
+                if not raw:
                     break
-                tokens = self._encode(chunk)
+                remaining -= len(raw)
+                text = decoder.decode(raw, final=remaining == 0)
+                if not text:
+                    continue
+                tokens = self._encode(text)
                 if not tokens:
                     continue
                 combined = carry + tokens
                 # Keep one token for the input/target shift.
                 complete = (len(combined) // (self.block_size + 1)) * (self.block_size + 1)
-                for start in range(0, complete, self.block_size + 1):
-                    if block_index % worker_count == worker_id:
-                        block = combined[start : start + self.block_size + 1]
-                        tensor = torch.tensor(block, dtype=torch.long)
-                        yield {"input_ids": tensor[:-1], "labels": tensor[1:]}
-                    block_index += 1
+                for position in range(0, complete, self.block_size + 1):
+                    block = combined[position : position + self.block_size + 1]
+                    tensor = torch.tensor(block, dtype=torch.long)
+                    yield {"input_ids": tensor[:-1], "labels": tensor[1:]}
                 carry = combined[complete:]
-        if len(carry) >= 2 and block_index % worker_count == worker_id:
+        if len(carry) >= 2:
             # Keep a short final block; collate_causal pads it and marks the
             # padded positions as ignored rather than training on fake tokens.
             block = torch.tensor(carry, dtype=torch.long)
@@ -261,10 +284,11 @@ def build_dataloader(
         "drop_last": bool(getattr(config, "drop_last", True)),
         "collate_fn": collate_batch,
     }
-    if shuffle:
-        generator = torch.Generator()
-        generator.manual_seed(int(getattr(config, "seed", 0) or 0))
-        kwargs["generator"] = generator
+    generator = torch.Generator()
+    generator.manual_seed(int(getattr(config, "seed", 0) or 0))
+    # Always pass the generator: with shuffle=False it still makes DataLoader
+    # worker base seeds and RNG deterministic across runs.
+    kwargs["generator"] = generator
     if workers > 0:
         prefetch = getattr(config, "prefetch_factor", None) or 2
         kwargs["prefetch_factor"] = int(prefetch)
