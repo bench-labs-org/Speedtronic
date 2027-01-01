@@ -13,7 +13,7 @@ because `speedtronic init` writes starter configurations from bundled templates.
 
 ## Prerequisites
 
-- Python 3.10 or newer
+- Python 3.11 or newer
 - PyTorch 2.1 or newer
 - A writable working directory
 - For CPU-only installation, install an appropriate PyTorch CPU wheel first when needed

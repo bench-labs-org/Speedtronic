@@ -88,7 +88,7 @@ flowchart TD
 
 - Package/distribution name: `speedtronic`
 - Version: `3.0.0`
-- Python: `>=3.10`
+- Python: `>=3.11`
 - PyTorch: `>=2.1`
 - License: Apache-2.0
 - Default training device: `auto` → CUDA, then MPS, then CPU

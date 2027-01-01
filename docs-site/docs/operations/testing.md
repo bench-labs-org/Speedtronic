@@ -21,7 +21,7 @@ The development extra installs:
 ```text
 pytest>=7.4
 ruff>=0.5
-tomli>=2.0 on Python 3.10
+Python 3.11+ ships `tomllib` in the standard library
 ```
 
 Logging extras are separate.
@@ -35,7 +35,7 @@ python -m ruff format --check src tests examples
 python -m compileall src
 ```
 
-Pytest uses the `tests/` directory and `-ra`. Ruff targets Python 3.10 and a 100-character line length.
+Pytest uses the `tests/` directory and `-ra`. Ruff targets Python 3.11 and a 100-character line length.
 
 ## Test philosophy
 

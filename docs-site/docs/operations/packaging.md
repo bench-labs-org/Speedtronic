@@ -12,7 +12,7 @@ description: PyPI metadata, setuptools src layout, wheel/sdist contents, depende
 ```text
 name: speedtronic
 version: 2.0.0
-requires-python: >=3.10
+requires-python: >=3.11
 license: Apache-2.0
 ```
 
@@ -31,7 +31,7 @@ The modern SPDX license expression and `license-files = ["LICENSE"]` require a s
 ## Runtime dependencies
 
 ```text
-torch>=2.1
+torch>=2.6
 safetensors>=0.4
 PyYAML>=6.0
 numpy>=1.24

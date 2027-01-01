@@ -54,7 +54,7 @@ deferred as subsumed by `torch.compile`. See
 
 ## Requirements
 
-- Python >= 3.10
+- Python >= 3.11
 - PyTorch >= 2.1 (install the CPU or CUDA wheel appropriate for your machine first)
 - `safetensors`, `PyYAML`, `numpy`, `huggingface-hub` (installed automatically)
 
