@@ -68,20 +68,21 @@ def test_text_dataset_shards_byte_ranges_across_workers(tmp_path: Path, monkeypa
     assert total_chars - 4 <= len(all_tokens) <= total_chars
 
 
+class _SeedDataset(torch.utils.data.IterableDataset):
+    def __iter__(self):
+        info = torch.utils.data.get_worker_info()
+        for index in range(100):
+            yield {
+                "input_ids": torch.tensor([index], dtype=torch.long),
+                "labels": torch.tensor([info.seed % 1000003 if info else 0]),
+            }
+
+
 def test_dataloader_uses_seeded_generator_for_workers(tmp_path: Path):
     from itertools import islice
     from types import SimpleNamespace
 
     from speedtronic.data import build_dataloader
-
-    class SeedDataset(torch.utils.data.IterableDataset):
-        def __iter__(self):
-            info = torch.utils.data.get_worker_info()
-            for index in range(100):
-                yield {
-                    "input_ids": torch.tensor([index], dtype=torch.long),
-                    "labels": torch.tensor([info.seed % 1000003 if info else 0]),
-                }
 
     config = SimpleNamespace(
         micro_batch_size=2,
@@ -94,13 +95,13 @@ def test_dataloader_uses_seeded_generator_for_workers(tmp_path: Path):
     )
     batches_one = list(
         islice(
-            build_dataloader(config, dataset=SeedDataset(), vocab_size=8),
+            build_dataloader(config, dataset=_SeedDataset(), vocab_size=8),
             2,
         )
     )
     batches_two = list(
         islice(
-            build_dataloader(config, dataset=SeedDataset(), vocab_size=8),
+            build_dataloader(config, dataset=_SeedDataset(), vocab_size=8),
             2,
         )
     )
