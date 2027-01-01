@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 import torch
 
-from ..checkpoint import atomic_json_dump, atomic_torch_save
+from ..checkpoint import atomic_json_dump, atomic_torch_save, safe_torch_load
 from .hub import HubClient
 from .tensors import average_deltas, load_delta, parse_delta_path
 
@@ -125,25 +125,39 @@ class MasterOuterLoop:
         if not self.state_path.exists():
             return
         try:
-            payload = torch.load(self.state_path, map_location="cpu", weights_only=False)
-        except TypeError:  # pragma: no cover
-            payload = torch.load(self.state_path, map_location="cpu")
+            payload = safe_torch_load(self.state_path, map_location="cpu")
+        except Exception as exc:
+            self.logger.warning(
+                "ignoring unreadable local outer state %s: %s", self.state_path, exc
+            )
+            return
         if not isinstance(payload, dict):
+            self.logger.warning("ignoring malformed local outer state %s", self.state_path)
             return
         saved_state = payload.get("global_state")
-        if saved_state:
-            # Only replace matching tensors; this keeps forward-compatible
-            # metadata additions from making an old checkpoint unusable.
+        if isinstance(saved_state, dict):
+            # Only replace matching, finite tensors; keeps forward-compatible
+            # metadata additions from making old state unusable.
             for key, value in saved_state.items():
-                if key in self.global_state and tuple(self.global_state[key].shape) == tuple(
-                    value.shape
+                current = self.global_state.get(key)
+                if (
+                    current is not None
+                    and isinstance(value, torch.Tensor)
+                    and tuple(current.shape) == tuple(value.shape)
+                    and current.dtype == value.dtype
+                    and torch.isfinite(value).all()
                 ):
                     self.global_state[key] = value.detach().cpu().clone()
         self.outer_step = int(payload.get("outer_step", 0))
         self.processed_deltas = {
             tuple(item) for item in payload.get("processed_deltas", []) if len(item) == 3
         }
-        self.optimizer.load_state_dict(payload.get("momentum", {}))
+        momentum = payload.get("momentum", {})
+        if isinstance(momentum, dict):
+            try:
+                self.optimizer.load_state_dict(momentum)
+            except Exception as exc:
+                self.logger.warning("ignoring incompatible outer momentum state: %s", exc)
 
     def _save_local_state(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)

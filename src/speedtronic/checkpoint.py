@@ -17,6 +17,20 @@ class CheckpointError(RuntimeError):
     pass
 
 
+def safe_torch_load(path: str | os.PathLike[str], *, map_location: Any = "cpu") -> Any:
+    """Load a tensor/primitive checkpoint without executing pickle payloads.
+
+    Speedtronic checkpoints intentionally contain only tensors, primitives,
+    and built-in containers.  Any object requiring arbitrary class
+    constructors is rejected instead of being trusted.
+    """
+
+    try:
+        return torch.load(path, map_location=map_location, weights_only=True)
+    except Exception as exc:
+        raise CheckpointError(f"safe checkpoint load failed for {path}: {exc}") from exc
+
+
 def atomic_torch_save(state: dict[str, Any], path: str | os.PathLike[str]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -76,10 +90,7 @@ class CheckpointManager:
         path = self.latest_path()
         if path is None:
             return None
-        try:
-            state = torch.load(path, map_location="cpu", weights_only=False)
-        except TypeError:  # older PyTorch
-            state = torch.load(path, map_location="cpu")
+        state = safe_torch_load(path, map_location="cpu")
         if not isinstance(state, dict):
             raise CheckpointError(f"checkpoint {path} does not contain a state dictionary")
         return state
@@ -89,9 +100,12 @@ class CheckpointManager:
         if pointer.exists():
             try:
                 value = json.loads(pointer.read_text(encoding="utf-8"))
-                candidate = self.directory / str(value["file"])
-                if candidate.exists():
-                    return candidate
+                filename = str(value["file"])
+                if re.fullmatch(r"step_\d+\.pt", filename):
+                    candidate = (self.directory / filename).resolve()
+                    root = self.directory.resolve()
+                    if candidate.parent == root and candidate.is_file():
+                        return candidate
             except (OSError, KeyError, ValueError, TypeError):
                 pass
         candidates = self._checkpoint_paths()
@@ -128,15 +142,24 @@ class CheckpointManager:
 
 
 def capture_rng_state() -> dict[str, Any]:
+    import random
+
     state: dict[str, Any] = {
-        "python": __import__("random").getstate(),
+        "python": random.getstate(),
         "numpy": None,
         "torch": torch.get_rng_state(),
     }
     try:  # NumPy is optional and commonly present in training environments.
         import numpy as np
 
-        state["numpy"] = np.random.get_state()
+        name, keys, pos, has_gauss, cached = np.random.get_state()
+        state["numpy"] = {
+            "name": str(name),
+            "keys": [int(value) for value in np.asarray(keys).reshape(-1).tolist()],
+            "pos": int(pos),
+            "has_gauss": int(has_gauss),
+            "cached_gaussian": float(cached),
+        }
     except Exception:
         pass
     if torch.cuda.is_available():
@@ -150,7 +173,10 @@ def restore_rng_state(state: dict[str, Any] | None) -> None:
     import random
 
     try:
-        random.setstate(state["python"])
+        python_state = state["python"]
+        random.setstate(
+            (int(python_state[0]), tuple(int(x) for x in python_state[1]), python_state[2])
+        )
     except Exception:
         pass
     try:
@@ -160,8 +186,17 @@ def restore_rng_state(state: dict[str, Any] | None) -> None:
     try:
         import numpy as np
 
-        if state.get("numpy") is not None:
-            np.random.set_state(state["numpy"])
+        numpy_state = state.get("numpy")
+        if isinstance(numpy_state, dict):
+            np.random.set_state(
+                (
+                    str(numpy_state["name"]),
+                    np.asarray(numpy_state["keys"], dtype=np.uint32),
+                    int(numpy_state["pos"]),
+                    int(numpy_state["has_gauss"]),
+                    float(numpy_state["cached_gaussian"]),
+                )
+            )
     except Exception:
         pass
     try:

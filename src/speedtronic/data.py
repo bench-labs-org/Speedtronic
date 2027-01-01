@@ -15,6 +15,8 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, Dataset, IterableDataset, get_worker_info
 
+from .checkpoint import safe_torch_load
+
 
 class CharTokenizer:
     """A deterministic byte-level tokenizer useful for examples and tests."""
@@ -221,9 +223,12 @@ def build_dataloader(
                     f"path: {dataset_spec}"
                 )
             try:
-                dataset = torch.load(dataset_path, map_location="cpu", weights_only=False)
-            except TypeError:  # older torch
-                dataset = torch.load(dataset_path, map_location="cpu")
+                dataset = safe_torch_load(dataset_path, map_location="cpu")
+            except Exception as exc:
+                raise ValueError(
+                    "serialized data.dataset could not be loaded safely; use a "
+                    "state_dict/primitives-only file or pass a Dataset object directly"
+                ) from exc
             if not isinstance(dataset, (Dataset, IterableDataset)):
                 raise ValueError("serialized data.dataset must contain a PyTorch Dataset")
         elif not bool(getattr(config, "synthetic", True)):
