@@ -15,25 +15,16 @@ It does not use `torch.distributed`, NCCL, collectives, a parameter server, a sh
 
 ```mermaid
 sequenceDiagram
-  autonumber
-  participant T as Trainer
-  participant N as Local inner loop
-  participant H as HF model repository
-  participant O as Master outer thread
-
-  T->>N: after each local AdamW step
-  N->>N: At boundary compute baseline minus current
-  N->>H: Upload node delta safetensors
-  O->>H: List and download candidates
-  loop Validate each candidate
-    O->>O: Check identity, keys, and shapes
-  end
-  O->>O: Mean deltas and Nesterov update
-  O->>H: Upload global weights
-  O->>H: Publish global metadata
-  N->>H: Poll for newer outer step
-  H-->>N: Global metadata and weights
-  N->>N: Install state and reset baseline
+  accTitle: DumbDiLoCo boundary synchronization
+  accDescr: At a local boundary the worker uploads a pseudo-gradient measured against its installed global baseline. The master lists and validates deltas, averages one round, publishes new global weights and metadata, and the worker later installs the newer global and resets its baseline.
+  participant W as Worker inner loop
+  participant H as Hub client
+  participant M as Master outer loop
+  W->>H: Upload delta from installed baseline
+  M->>H: List, validate, and average round deltas
+  M->>H: Publish global weights + metadata
+  H-->>W: Newer global metadata and weights
+  W->>W: Install weights and reset baseline
 ```
 
 ## Roles

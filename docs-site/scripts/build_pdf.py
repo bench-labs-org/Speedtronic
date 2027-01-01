@@ -21,22 +21,32 @@ from __future__ import annotations
 
 import argparse
 import html
+import os
 import re
 import shutil
 import sys
 import time
+import tomllib
 from datetime import date
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parent
 BUILD = ROOT / "build"
 DEFAULT_OUTPUT = ROOT / "static" / "pdf" / "speedtronic-documentation.pdf"
 BASE_URL = "http://127.0.0.1:8765"
+PUBLIC_DOCS_URL = "https://speedtronic-docs.pages.dev"
 TITLE = "Speedtronic Documentation"
-VERSION = "2.0.0"
+
+
+def project_version() -> str:
+    metadata = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    return str(metadata["project"]["version"])
+
+
+VERSION = project_version()
 
 # Wait for this long for Mermaid to finish before capturing a page.
 MERMAID_TIMEOUT_MS = 20_000
@@ -113,8 +123,14 @@ def read_doc_order(page) -> list[tuple[str, str, str]]:
 
 def wait_for_mermaid(page) -> int:
     """Block until every Mermaid container holds a rendered SVG."""
-    page.wait_for_timeout(600)
+    containers = page.evaluate(
+        """() => document.querySelectorAll(
+             '.docusaurus-mermaid-container, pre.mermaid').length"""
+    )
+    if containers == 0:
+        return 0
     deadline = time.time() + MERMAID_TIMEOUT_MS / 1000
+    pending = containers
     while time.time() < deadline:
         pending = page.evaluate(
             """() => Array.from(document.querySelectorAll(
@@ -123,7 +139,9 @@ def wait_for_mermaid(page) -> int:
         )
         if pending == 0:
             break
-        page.wait_for_timeout(250)
+        page.wait_for_timeout(100)
+    if pending:
+        raise RuntimeError(f"{pending} Mermaid diagram(s) did not render before timeout")
     return page.locator(".docusaurus-mermaid-container svg").count()
 
 
@@ -168,6 +186,26 @@ def namespace_ids(markup: str, prefix: str) -> str:
     return "".join(out)
 
 
+def rewrite_site_links(markup: str, routes: set[str]) -> str:
+    """Map root-relative documentation links to internal anchors or public URLs."""
+
+    def replace(match: re.Match[str]) -> str:
+        attribute, target = match.group(1), match.group(2)
+        path, separator, fragment = target.partition("#")
+        if path.startswith("/docs"):
+            route = path[len("/docs") :].strip("/")
+            if route in routes:
+                return f'{attribute}="#page-{slugify(route)}"'
+            suffix = f"#{fragment}" if separator else ""
+            return f'{attribute}="{PUBLIC_DOCS_URL}/docs/{route}{suffix}"'
+        if path.startswith("/") and not path.startswith("//"):
+            suffix = f"#{fragment}" if separator else ""
+            return f'{attribute}="{PUBLIC_DOCS_URL}{path}{suffix}"'
+        return match.group(0)
+
+    return re.sub(r'(href|src)="([^"]+)"', replace, markup)
+
+
 def strip_nav_chrome(markup: str) -> str:
     """Remove breadcrumbs, pagination and edit links that do not print well."""
     for pattern in (
@@ -183,65 +221,78 @@ PRINT_CSS = """
 @page { size: Letter; margin: 18mm 16mm 16mm; }
 * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 html, body { background: #fff !important; color: #111 !important; }
-/* Neutralise Docusaurus dark-mode custom properties regardless of the
-   captured data-theme attribute. */
 :root, [data-theme='dark'], [data-theme='light'] {
   --ifm-color-emphasis-0: #fff; --ifm-color-emphasis-100: #1b1b1d;
   --ifm-background-color: #fff; --ifm-font-color-base: #111;
   --ifm-heading-color: #111; --ifm-toc-border-color: #d0d0d0;
 }
-body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+body { font-family: "Liberation Sans", Arial, Helvetica, sans-serif;
        font-size: 10.5pt; line-height: 1.5; margin: 0; }
+h1, h2, h3, h4, h5, h6 { font-family: "Liberation Sans", Arial, Helvetica, sans-serif; }
 
-.cover { height: 235mm; display: flex; flex-direction: column;
-         justify-content: center; text-align: center; page-break-after: always; }
+.cover { height: 238mm; display: flex; flex-direction: column;
+         justify-content: center; align-items: center; text-align: center;
+         page-break-after: always; }
+.cover img { width: 30mm; height: 30mm; margin-bottom: 8mm; }
 .cover h1 { font-size: 30pt; margin: 0 0 6mm; letter-spacing: -0.5pt; }
-.cover .sub { font-size: 14pt; color: #444; margin: 0 0 14mm; }
-.cover .meta { font-size: 10pt; color: #666; line-height: 1.9; }
+.cover .sub { font-size: 13pt; color: #333; margin: 0 0 14mm; }
+.cover .meta { font-size: 10pt; color: #555; line-height: 1.9; }
 .cover .meta code { font-size: 9.5pt; }
 
 .toc { page-break-after: always; }
-.toc h2 { font-size: 17pt; margin: 0 0 6mm; }
-.toc ol { list-style: none; padding-left: 0; margin: 0; }
-.toc li { margin: 0 0 1.6mm; font-size: 10pt; }
+.toc h2 { font-size: 17pt; margin: 0 0 4mm; }
+.toc ol { list-style: none; padding-left: 0; margin: 0;
+          columns: 2; column-gap: 9mm; column-fill: balance; }
+.toc li { margin: 0 0 1.3mm; font-size: 9pt; break-inside: avoid; }
 .toc a { color: #111; text-decoration: none; display: flex;
-         justify-content: space-between; gap: 6mm; }
+         align-items: baseline; gap: 1.8mm; }
 .toc a .t { flex: 0 1 auto; }
-.toc a .n { flex: 0 0 auto; color: #666; font-variant-numeric: tabular-nums; }
-.toc .grp { font-weight: 700; margin-top: 4.5mm; font-size: 10.5pt; }
-/* Invisible 1pt marker used to resolve section start pages between passes. */
-.pgmark { color: #fff; font-size: 1pt; line-height: 0; }
+.toc a .dots { flex: 1 1 auto; border-bottom: 0.6pt dotted #999;
+               min-width: 4mm; transform: translateY(-1pt); }
+.toc a .n { flex: 0 0 auto; color: #444; font-variant-numeric: tabular-nums; }
+.toc .grp { font-weight: 700; margin-top: 3mm; font-size: 9.5pt;
+            break-after: avoid; }
+.toc li:first-child { margin-top: 0; }
 
 section.doc { page-break-before: always; }
-section.doc > h1 { font-size: 20pt; margin: 0 0 5mm; padding-bottom: 2mm;
-                   border-bottom: 1.5pt solid #d0d0d0; }
-h2 { font-size: 14pt; margin: 7mm 0 2.5mm; page-break-after: avoid; }
-h3 { font-size: 12pt; margin: 5mm 0 2mm; page-break-after: avoid; }
-h4, h5, h6 { font-size: 10.5pt; margin: 4mm 0 1.5mm; page-break-after: avoid; }
+section.doc h1 { font-size: 20pt; margin: 0 0 5mm; padding-bottom: 2mm;
+                 border-bottom: 1.5pt solid #d0d0d0; }
+h2 { font-size: 14pt; margin: 6mm 0 2.5mm; page-break-after: avoid; }
+h3 { font-size: 12pt; margin: 4.5mm 0 2mm; page-break-after: avoid; }
+h4, h5, h6 { font-size: 10.5pt; margin: 3.5mm 0 1.5mm; page-break-after: avoid; }
 p, li { orphans: 3; widows: 3; }
 
-pre { background: #f6f8fa !important; border: 1pt solid #d8dee4; border-radius: 3pt;
-      padding: 2.5mm 3mm; font-size: 8.2pt; line-height: 1.42; overflow: visible;
-      white-space: pre-wrap; word-break: break-word; page-break-inside: avoid; }
-code { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+pre { display: flow-root; background: #f6f8fa !important; border: 1pt solid #d8dee4;
+      border-radius: 3pt; padding: 2.5mm 3mm; font-size: 8.2pt; line-height: 1.42;
+      overflow: visible; white-space: pre-wrap; word-break: break-word;
+      page-break-inside: avoid; }
+pre > code { display: block !important; float: none !important;
+             white-space: pre-wrap !important; font-size: inherit; }
+code { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; }
 :not(pre) > code { background: #f0f2f4; padding: 0.3mm 1.1mm; border-radius: 2pt;
                    font-size: 8.8pt; }
+pre .token { color: #1f2328 !important; }
+pre .token.comment { color: #4b5563 !important; font-style: italic; }
+pre .token.keyword, pre .token.operator, pre .token.boolean { color: #7c1d6f !important; }
+pre .token.string, pre .token.char, pre .token.regex { color: #0b5d34 !important; }
+pre .token.function, pre .token.class-name { color: #0b4fa8 !important; }
+pre .token.number, pre .token.builtin { color: #8a3b00 !important; }
 
 table { border-collapse: collapse; width: 100%; margin: 3mm 0; font-size: 9pt;
-        page-break-inside: avoid; }
+        break-inside: auto; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
 th, td { border: 0.6pt solid #c8cdd3; padding: 1.6mm 2mm; text-align: left;
          vertical-align: top; }
 th { background: #eef1f4; font-weight: 700; }
 
 blockquote { margin: 3mm 0; padding: 1.5mm 3mm; border-left: 2.5pt solid #b9c0c8;
-             background: #f7f9fb; page-break-inside: avoid; }
+             background: #f7f9fb; break-inside: auto; }
 
 .docusaurus-mermaid-container { text-align: center; margin: 4mm 0;
                                 page-break-inside: avoid; }
-/* Constrain BOTH axes so very wide or very tall graphs keep their aspect
-   ratio instead of being squashed into an unreadable strip. */
 .docusaurus-mermaid-container svg { width: auto !important; height: auto !important;
-                                    max-width: 100%; max-height: 185mm; }
+                                    max-width: 100%; max-height: 220mm; }
 
 a { color: #0b5cad; text-decoration: none; }
 .admonition { border-left: 3pt solid #6b7a8a; background: #f5f7f9;
@@ -279,14 +330,14 @@ def build_html(
         toc.append(
             f'<li><a href="#page-{slugify(route)}">'
             f'<span class="t">{html.escape(title)}</span>'
+            f'<span class="dots"></span>'
             f'<span class="n">{number if number else "&nbsp;" * width}</span></a></li>'
         )
 
     body: list[str] = []
     for _, _, route, markup in pages:
-        marker = f'<span class="pgmark">PGMARK{slugify(route)}</span>'
         body.append(
-            f'<section class="doc" id="page-{slugify(route)}">{marker}{markup}</section>'
+            f'<section class="doc" id="page-{slugify(route)}">{markup}</section>'
         )
 
     return f"""<!doctype html>
@@ -296,8 +347,9 @@ def build_html(
 <style>{PRINT_CSS}</style>
 </head><body>
 <div class="cover">
+  <img src="img/logo.svg" alt="Speedtronic logo">
   <h1>{TITLE}</h1>
-  <p class="sub">GPU-agnostic PyTorch training, documented from source</p>
+  <p class="sub">GPU-agnostic PyTorch training, built for speed</p>
   <div class="meta">
     Version <code>{VERSION}</code><br>
     Generated {generated}<br>
@@ -342,6 +394,63 @@ def main() -> int:
     return 0
 
 
+def postprocess_pdf(
+    path: Path,
+    pages: list[tuple[str, str, str, str]],
+    numbers: dict[str, int],
+) -> None:
+    """Add metadata, outline, language, and remove cover header/footer chrome."""
+
+    import pymupdf
+
+    doc = pymupdf.open(path)
+    metadata = dict(doc.metadata or {})
+    metadata.update(
+        {
+            "title": f"{TITLE} {VERSION}",
+            "author": "BenchLabs",
+            "subject": f"Speedtronic {VERSION} documentation",
+            "keywords": "Speedtronic, PyTorch, Muon, DumbDiLoCo, shapes, training",
+            "creator": "Speedtronic docs builder",
+        }
+    )
+    doc.set_metadata(metadata)
+    try:
+        doc.set_language("en-US")
+    except Exception:
+        pass
+
+    # Chromium's header/footer templates apply to every page; remove them on
+    # the cover only, leaving the interior headers/page numbers intact.
+    cover = doc[0]
+    width, height = cover.rect.width, cover.rect.height
+    top = pymupdf.Rect(0, 0, width, 15 * 72 / 25.4)
+    bottom = pymupdf.Rect(0, height - 14 * 72 / 25.4, width, height)
+    for rect in (top, bottom):
+        cover.add_redact_annot(rect, fill=(1, 1, 1))
+    cover.apply_redactions()
+
+    outline: list[list[object]] = []
+    current: str | None = None
+    for category, title, route, _ in pages:
+        if category and category != current:
+            current = category
+            outline.append([1, category, numbers[route]])
+        level = 2 if category else 1
+        if not outline:
+            level = 1
+        outline.append([level, title, numbers[route]])
+    if outline:
+        doc.set_toc(outline)
+
+    temporary = path.with_name(f".{path.name}.post.pdf")
+    try:
+        doc.save(temporary, garbage=4, deflate=True, deflate_fonts=True)
+    finally:
+        doc.close()
+    os.replace(temporary, path)
+
+
 def run(args) -> None:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
@@ -358,12 +467,14 @@ def run(args) -> None:
             raise SystemExit("no documentation pages found in the sidebar")
         print(f"discovered {len(order)} pages from the sidebar")
 
+        routes = {route for _, _, route in order}
         pages: list[tuple[str, str, str, str]] = []
         diagrams = 0
         for index, (category, title, route) in enumerate(order, 1):
             _, markup, count = capture_page(page, route)
             diagrams += count
             markup = strip_nav_chrome(namespace_ids(markup, f"page-{slugify(route)}"))
+            markup = rewrite_site_links(markup, routes)
             pages.append((category, title or route or "Overview", route, markup))
             print(f"  [{index:2d}/{len(order)}] {route or '/'}  ({count} diagrams)")
 
@@ -376,21 +487,23 @@ def run(args) -> None:
             temp.write_text(
                 build_html(pages, css_href, generated, numbers), encoding="utf-8"
             )
-            page.goto(f"{BASE_URL}/__print.html", wait_until="networkidle")
+            page.goto(f"{BASE_URL}/__print.html", wait_until="load")
             page.emulate_media(media="print")
-            page.wait_for_timeout(1200)
+            page.wait_for_timeout(500)
             page.pdf(
                 path=str(target),
                 format="Letter",
                 print_background=True,
                 display_header_footer=True,
+                outline=True,
+                tagged=True,
                 header_template=(
-                    '<div style="font-size:7pt;width:100%;padding:0 16mm;color:#888;'
+                    '<div style="font-size:8pt;width:100%;padding:0 16mm;color:#555;'
                     "font-family:sans-serif;display:flex;justify-content:space-between;\">"
                     f"<span>{TITLE}</span><span>Speedtronic {VERSION}</span></div>"
                 ),
                 footer_template=(
-                    '<div style="font-size:7pt;width:100%;padding:0 16mm;color:#888;'
+                    '<div style="font-size:8pt;width:100%;padding:0 16mm;color:#555;'
                     'font-family:sans-serif;text-align:center;">'
                     '<span class="pageNumber"></span> / <span class="totalPages"></span></div>'
                 ),
@@ -398,26 +511,32 @@ def run(args) -> None:
             )
 
         try:
-            # Pass 1: placeholder TOC numbers, then read each section's real
-            # start page from the invisible markers.
             probe = BUILD / "__probe.pdf"
             render(probe, None)
             import pymupdf
 
-            numbers: dict[str, int] = {}
             with pymupdf.open(probe) as doc:
-                for _cat, _title, route, _markup in pages:
-                    marker = f"PGMARK{slugify(route)}"
-                    for index in range(doc.page_count):
-                        if doc[index].search_for(marker):
-                            numbers[route] = index + 1
-                            break
+                target_pages: list[int] = []
+                for page_index in range(1, doc.page_count):
+                    for link in doc[page_index].get_links():
+                        if link.get("page") is not None and not link.get("uri"):
+                            target_pages.append(int(link["page"]) + 1)
+                            if len(target_pages) == len(pages):
+                                break
+                    if len(target_pages) == len(pages):
+                        break
             probe.unlink(missing_ok=True)
+            if len(target_pages) != len(pages):
+                raise RuntimeError(
+                    f"resolved {len(target_pages)} TOC page targets for {len(pages)} sections"
+                )
+            numbers = {route: target_pages[i] for i, (_, _, route, _) in enumerate(pages)}
             print(f"resolved start pages for {len(numbers)}/{len(pages)} sections")
 
             # Pass 2: placeholders and real numbers share a width, so the table
             # of contents cannot reflow and invalidate the numbers.
             render(args.output, numbers)
+            postprocess_pdf(args.output, pages, numbers)
         finally:
             temp.unlink(missing_ok=True)
         browser.close()

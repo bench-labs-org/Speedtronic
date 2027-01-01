@@ -43,26 +43,15 @@ This site documents every local implementation module, every top-level class and
 
 ```mermaid
 flowchart TD
-  A["CLI or Python API"] --> B["SpeedtronicConfig"]
-  B --> C["build_runtime"]
-  C --> D["Device and precision plan"]
-  C --> E["ModelRegistry and model"]
-  C --> F["Dataset and DataLoader"]
-  C --> G["AdamW and scheduler"]
-  C --> H["CheckpointManager"]
-  C --> I["MetricLogger"]
-  C --> J{"distributed.enabled?"}
-  J -->|true| K["DumbDiLoCoCoordinator"]
-  J -->|false| L["Trainer"]
-  K --> L
-  D --> L
-  E --> L
-  F --> L
-  G --> L
-  H --> L
-  I --> L
-  L --> M["Cycle batches and run optimizer steps"]
-  M --> N["Metrics and optional checkpoints"]
+  accTitle: Speedtronic runtime composition
+  accDescr: CLI or Python API builds a validated SpeedtronicConfig, which build_runtime turns into device and precision plan, model, data loader, optimizer, scheduler, checkpoint manager, and logger. An optional DumbDiLoCo coordinator wraps the trainer; training then cycles batches, performs optimizer steps, logs metrics, and writes optional checkpoints.
+  A["CLI or Python API"] --> B["SpeedtronicConfig validation"]
+  B --> C["build_runtime: device, precision, model, data, optimizer, scheduler, logger"]
+  C --> D{"distributed.enabled?"}
+  D -->|yes| E["DumbDiLoCoCoordinator"]
+  D -->|no| F["Trainer"]
+  E --> F
+  F --> G["Accumulate batches, optimizer step, metrics, checkpoints"]
 ```
 
 ## Documentation map

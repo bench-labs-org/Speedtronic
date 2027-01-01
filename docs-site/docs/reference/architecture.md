@@ -15,28 +15,21 @@ Speedtronic separates the training engine from a reference architecture. `Traine
 
 ```mermaid
 flowchart TD
-  A["SpeedtronicConfig.load / from_dict"] --> B["build_runtime"]
-  B --> C["seed_everything"]
-  C --> D["resolve_device"]
-  D --> E["build_model through ModelRegistry"]
-  B --> F["build_dataloader"]
-  B --> G["build_optimizer"]
-  G --> H["build_scheduler"]
-  B --> I["CheckpointManager"]
-  B --> J["MetricLogger"]
-  B --> K{"distributed.enabled"}
-  K -->|true| L["DumbDiLoCoCoordinator"]
-  K -->|false| M["Trainer"]
-  E --> M
-  F --> M
-  H --> M
-  I --> M
-  J --> M
-  L --> M
-  M --> N{"resume requested?"}
-  N -->|yes| O["CheckpointManager.load_latest + Trainer.resume"]
-  N -->|no| P["Trainer.fit"]
-  O --> P
+  accTitle: Speedtronic runtime construction
+  accDescr: SpeedtronicConfig loads through build_runtime, which resolves device and precision and constructs the model, data loader, optimizer, scheduler, checkpoint manager, logger, and optional DumbDiLoCo coordinator. These feed the Trainer, which optionally restores a checkpoint and then runs fit.
+  A["SpeedtronicConfig"] --> B["build_runtime"]
+  B --> C["Resolve device and precision"]
+  B --> D["Build model, data, optimizer, scheduler, checkpoint, logger"]
+  B --> E{"distributed.enabled"}
+  E -->|yes| F["DumbDiLoCoCoordinator"]
+  E -->|no| G["Trainer"]
+  C --> G
+  D --> G
+  F --> G
+  G --> H{"resume requested?"}
+  H -->|yes| I["Load checkpoint + restore state"]
+  H -->|no| J["fit()"]
+  I --> J
 ```
 
 `build_runtime()` returns both the `Trainer` and `CheckpointManager`. `train_from_config()` keeps only the trainer and immediately calls `fit()`.
@@ -61,6 +54,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+  accTitle: One global optimizer step lifecycle
+  accDescr: A global step runs the microbatch loop for K accumulation steps with forward passes and loss divided by K. After all microbatches it optionally unscales and clips, performs the optimizer step and scheduler step, invokes the coordinator boundary, emits a metric, optionally writes an atomic checkpoint, and advances to the next global step.
   A["<b>Microbatch loop</b><br/>K = target / micro batch<br/>forward pass, backward of loss / K"]
   B{"All K microbatches done?"}
   C["<b>Optimizer update</b><br/>optional unscale + clip<br/>AdamW step, scheduler step<br/>coordinator boundary"]
@@ -94,27 +89,15 @@ Within a global step, Speedtronic performs:
 ## Module dependency map
 
 ```mermaid
-flowchart LR
+flowchart TD
+  accTitle: High-level module dependencies
+  accDescr: The CLI uses config and runtime. Runtime coordinates the registry, training services, and DumbDiLoCo. The trainer uses data, precision, profiling, and checkpointing. DumbDiLoCo uses the Hub transport, outer loop, and tensor format helpers.
   CLI["cli.py"] --> CFG["config.py"]
   CLI --> RT["runtime.py"]
-  RT --> REG["registry.py"]
-  RT --> DATA["data.py"]
-  RT --> PREC["precision.py"]
-  RT --> PROF["profiling.py"]
-  RT --> CKPT["checkpoint.py"]
+  RT --> CORE["trainer.py, data.py, precision.py, profiling.py, checkpoint.py"]
+  RT --> REG["registry.py to model.py"]
   RT --> DIST["distributed/diloco.py"]
-  RT --> TRAIN["trainer.py"]
-  TRAIN --> DATA
-  TRAIN --> PREC
-  TRAIN --> PROF
-  TRAIN --> CKPT
-  REG -. "lazy built-in import" .-> MODEL["model.py"]
-  DIST --> HUB["distributed/hub.py"]
-  DIST --> OUTER["distributed/outer.py"]
-  DIST --> TENSORS["distributed/tensors.py"]
-  HUB --> TENSORS
-  OUTER --> TENSORS
-  OUTER --> CKPT
+  DIST --> IO["distributed/hub.py, outer.py, tensors.py"]
 ```
 
 ## Feature boundaries

@@ -12,22 +12,15 @@ The bundled model is a compact decoder-only language model. It demonstrates the 
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
+  accTitle: Reference transformer data flow
+  accDescr: Input token ids pass through token embedding, n_layer transformer blocks, final RMSNorm, and the LM head to produce logits and optional causal loss. The input embedding and LM head share weights when tying is enabled.
   I["input_ids"] --> W["Token embedding"]
-  W --> X["Transformer block × n_layer"]
+  W --> X["Transformer block x n_layer"]
   X --> F["Final RMSNorm"]
   F --> H["LM head"]
   H --> O["Logits and optional causal loss"]
   W -. "tied when enabled" .-> H
-
-  subgraph B["Transformer block"]
-    R0["Residual x"] --> N1["RMSNorm"]
-    N1 --> A["RoPE + grouped-query SDPA"]
-    A --> R1["Residual attention"]
-    R1 --> N2["RMSNorm"]
-    N2 --> M["SwiGLU"]
-    M --> R2["Residual MLP output"]
-  end
 ```
 
 ## `GPTConfig`

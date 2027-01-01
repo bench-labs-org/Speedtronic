@@ -231,17 +231,18 @@ A missing hook, attribute error, or any hook exception logs a warning and contin
 ## Global-step lifecycle
 
 ```mermaid
-flowchart LR
-  A["Resolve target"] --> B["Move model and create scaler"]
-  B --> C["Start coordinator if work remains"]
-  C --> D["Run one complete accumulation group"]
-  D --> E["Increment step and advance scheduler"]
-  E --> F["Coordinator callback"]
-  F --> G["Build and emit metric"]
-  G --> H["Checkpoint interval check"]
-  H --> I{"More steps?"}
-  I -->|yes| D
-  I -->|no| J["Stop coordinator and return result"]
+flowchart TD
+  accTitle: Global step lifecycle
+  accDescr: fit resolves a target step and creates the scaler, runs one full accumulation group, increments the global step and scheduler, invokes the coordinator callback, emits metrics, and checks whether to checkpoint. It repeats until the target is reached, then stops the coordinator and returns.
+  A["Resolve target + create scaler"] --> B["Accumulation group: K microbatches"]
+  B --> C["Optimizer step + scheduler"]
+  C --> D["Coordinator callback + metric"]
+  D --> E{"Checkpoint interval?"}
+  E -->|yes| F["Atomic checkpoint"]
+  E -->|no| G{"More steps?"}
+  F --> G
+  G -->|yes| B
+  G -->|no| H["Stop coordinator and return"]
 ```
 
 The target is `max(self.step, requested_target)`. `fit()` always calls coordinator `stop()` in `finally`, even on failure.
