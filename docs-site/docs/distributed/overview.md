@@ -1,7 +1,7 @@
 ---
 id: overview
 title: DumbDiLoCo Overview
-sidebar_label: Overview
+sidebar_label: DumbDiLoCo Overview
 description: Hub-backed asynchronous distributed training concepts, topology, trust model, and lifecycle.
 ---
 

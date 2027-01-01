@@ -1,7 +1,7 @@
 ---
 id: observability
 title: Metrics, Events, and Hooks
-sidebar_label: Observability
+sidebar_label: Observability API
 description: MetricLogger, memory reporting, event payloads, cadence, JSONL output, and hook error isolation.
 ---
 

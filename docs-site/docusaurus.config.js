@@ -5,7 +5,9 @@ const {themes: prismThemes} = require('prism-react-renderer');
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'Speedtronic',
-  tagline: 'GPU-agnostic PyTorch training, documented from source',
+  tagline: 'GPU-agnostic PyTorch training, built for speed',
+  favicon: 'img/logo.svg',
+  themes: ['@docusaurus/theme-mermaid'],
   url: 'https://speedtronic-docs.pages.dev',
   baseUrl: '/',
   organizationName: 'bench-labs-org',
@@ -23,7 +25,6 @@ const config = {
       onBrokenMarkdownLinks: 'throw',
     },
   },
-  themes: ['@docusaurus/theme-mermaid'],
   presets: [
     [
       'classic',
@@ -40,12 +41,15 @@ const config = {
     ],
   ],
   themeConfig: {
+    image: 'img/social-card.png',
+    metadata: [{name: 'twitter:card', content: 'summary_large_image'}],
     colorMode: {
       defaultMode: 'dark',
       respectPrefersColorScheme: true,
     },
     navbar: {
       title: 'Speedtronic',
+      logo: {alt: 'Speedtronic logo', src: 'img/logo.svg'},
       items: [
         {type: 'docSidebar', sidebarId: 'documentation', position: 'left', label: 'Documentation'},
         {to: '/docs/reference/source-inventory', label: 'Source inventory', position: 'left'},
@@ -93,6 +97,20 @@ const config = {
       theme: prismThemes.github,
       darkTheme: prismThemes.dracula,
       additionalLanguages: ['bash', 'json', 'yaml', 'python', 'toml'],
+    },
+    mermaid: {
+      theme: {light: 'base', dark: 'base'},
+      options: {
+        themeVariables: {
+          primaryColor: '#3f5fd7',
+          primaryTextColor: '#ffffff',
+          primaryBorderColor: '#243b8f',
+          lineColor: '#5b7cff',
+          secondaryColor: '#eef2ff',
+          tertiaryColor: '#f7f9ff',
+          fontFamily: 'system-ui, -apple-system, Segoe UI, sans-serif',
+        },
+      },
     },
   },
 };

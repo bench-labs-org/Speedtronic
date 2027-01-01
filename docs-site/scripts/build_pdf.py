@@ -263,17 +263,17 @@ h1, h2, h3, h4, h5, h6 { font-family: "Liberation Sans", Arial, Helvetica, sans-
 .cover .meta code { font-size: 9.5pt; }
 
 .toc { page-break-after: always; }
-.toc h2 { font-size: 17pt; margin: 0 0 4mm; }
+.toc h2 { font-size: 17pt; margin: 0 0 3mm; }
 .toc ol { list-style: none; padding-left: 0; margin: 0;
-          columns: 2; column-gap: 9mm; column-fill: balance; }
-.toc li { margin: 0 0 1.3mm; font-size: 9pt; break-inside: avoid; }
+          columns: 2; column-gap: 7mm; column-fill: balance; }
+.toc li { margin: 0 0 0.7mm; font-size: 8.2pt; line-height: 1.25; break-inside: avoid; }
 .toc a { color: #111; text-decoration: none; display: flex;
          align-items: baseline; gap: 1.8mm; }
 .toc a .t { flex: 0 1 auto; }
 .toc a .dots { flex: 1 1 auto; border-bottom: 0.6pt dotted #999;
                min-width: 4mm; transform: translateY(-1pt); }
 .toc a .n { flex: 0 0 auto; color: #444; font-variant-numeric: tabular-nums; }
-.toc .grp { font-weight: 700; margin-top: 3mm; font-size: 9.5pt;
+.toc .grp { font-weight: 700; margin-top: 1.8mm; font-size: 8.7pt;
             break-after: avoid; }
 .toc li:first-child { margin-top: 0; }
 

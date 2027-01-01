@@ -1,7 +1,7 @@
 ---
 id: observability
 title: Observability
-sidebar_label: Observability
+sidebar_label: Observability Guide
 description: Send Speedtronic metrics to files, JSONL, W&B, TensorBoard, or custom Python hooks.
 ---
 
