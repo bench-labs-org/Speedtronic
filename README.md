@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="256" height="256" alt="Speedtronic Logo" src="docs-site/static/img/logo.svg" />
+<img width="256" height="256" alt="Speedtronic Logo" src="https://raw.githubusercontent.com/bench-labs-org/Speedtronic/main/docs-site/static/img/speedtronic-logo.png" />
 
 # Speedtronic
 

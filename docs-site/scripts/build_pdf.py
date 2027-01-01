@@ -459,7 +459,7 @@ def build_html(
 <style>{PRINT_CSS}</style>
 </head><body{body_class}>
 <div class="cover">
-  <img src="img/logo.svg" alt="Speedtronic logo">
+  <img src="img/speedtronic-logo.png" alt="Speedtronic logo">
   <h1>{TITLE}</h1>
   <p class="sub">GPU-agnostic PyTorch training, built for speed</p>
   <div class="meta">

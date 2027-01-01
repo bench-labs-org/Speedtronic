@@ -6,7 +6,7 @@ const {themes: prismThemes} = require('prism-react-renderer');
 const config = {
   title: 'Speedtronic',
   tagline: 'GPU-agnostic PyTorch training, built for speed',
-  favicon: 'img/logo.svg',
+  favicon: 'img/speedtronic-logo.png',
   themes: ['@docusaurus/theme-mermaid'],
   url: 'https://speedtronic-docs.pages.dev',
   baseUrl: '/',
@@ -49,7 +49,7 @@ const config = {
     },
     navbar: {
       title: 'Speedtronic',
-      logo: {alt: 'Speedtronic logo', src: 'img/logo.svg'},
+      logo: {alt: 'Speedtronic logo', src: 'img/speedtronic-logo.png'},
       items: [
         {type: 'docSidebar', sidebarId: 'documentation', position: 'left', label: 'Documentation'},
         {to: '/docs/reference/source-inventory', label: 'Source inventory', position: 'left'},
