@@ -43,8 +43,8 @@ def newton_schulz(
     does not require a custom CUDA extension, SVD, or a device-specific package.
     """
 
-    if matrix.ndim != 2:
-        raise ValueError("Newton-Schulz orthogonalization requires a 2-D matrix")
+    if matrix.ndim < 2:
+        raise ValueError("Newton-Schulz orthogonalization requires matrices (2-D or batched)")
     if not matrix.is_floating_point():
         raise TypeError("Newton-Schulz orthogonalization requires floating-point values")
     if steps < 1:
@@ -55,16 +55,16 @@ def newton_schulz(
     dtype = _work_dtype(matrix)
 
     def iterate(value: torch.Tensor) -> torch.Tensor:
-        transposed = value.shape[0] > value.shape[1]
-        x = value.transpose(0, 1) if transposed else value
-        norm = torch.linalg.vector_norm(x)
+        transposed = value.shape[-2] > value.shape[-1]
+        x = value.transpose(-2, -1) if transposed else value
+        norm = torch.linalg.vector_norm(x, dim=(-2, -1), keepdim=True)
         x = x / (norm + eps)
         a, b, c = 3.4445, -4.7750, 2.0315
         for _ in range(steps):
-            gram = x @ x.transpose(0, 1)
+            gram = x @ x.transpose(-2, -1)
             correction = b * gram + c * (gram @ gram)
             x = a * x + correction @ x
-        return x.transpose(0, 1) if transposed else x
+        return x.transpose(-2, -1) if transposed else x
 
     x = matrix.detach().to(dtype=dtype)
     try:
@@ -89,8 +89,8 @@ def post_polar_normalize(
 ) -> torch.Tensor:
     """Apply Muon+'s inexpensive post-orthogonalization normalization."""
 
-    if update.ndim != 2:
-        raise ValueError("Muon+ normalization requires a 2-D update")
+    if update.ndim < 2:
+        raise ValueError("Muon+ normalization requires matrices (2-D or batched)")
     if eps <= 0:
         raise ValueError("Muon+ normalization eps must be positive")
     mode = str(mode).lower()
@@ -103,10 +103,10 @@ def post_polar_normalize(
     work = update.float() if update.dtype in {torch.float16, torch.bfloat16} else update
 
     def normalize_rows(tensor: torch.Tensor) -> torch.Tensor:
-        return tensor / torch.sqrt(tensor.square().sum(dim=1, keepdim=True) + eps)
+        return tensor / torch.sqrt(tensor.square().sum(dim=-1, keepdim=True) + eps)
 
     def normalize_columns(tensor: torch.Tensor) -> torch.Tensor:
-        return tensor / torch.sqrt(tensor.square().sum(dim=0, keepdim=True) + eps)
+        return tensor / torch.sqrt(tensor.square().sum(dim=-2, keepdim=True) + eps)
 
     if mode == "row":
         work = normalize_rows(work)
@@ -303,6 +303,7 @@ class Muon(Optimizer):
         eps: float = 1e-7,
         norm_eps: float = 1e-8,
         muon_plus: bool = False,
+        compile_newton_schulz: bool = False,
     ) -> None:
         if lr <= 0:
             raise ValueError("Muon learning rate must be positive")
@@ -324,7 +325,22 @@ class Muon(Optimizer):
             "norm_eps": float(norm_eps),
             "muon_plus": bool(muon_plus),
         }
+        self._compile_ns = bool(compile_newton_schulz)
+        self._compiled_ns: Any | None = None
         super().__init__(params, defaults)
+
+    def _newton_schulz(self, matrix: torch.Tensor, *, steps: int, eps: float) -> torch.Tensor:
+        if not self._compile_ns:
+            return newton_schulz(matrix, steps=steps, eps=eps)
+        if self._compiled_ns is None:
+            try:
+                self._compiled_ns = torch.compile(newton_schulz)
+            except Exception:
+                self._compiled_ns = newton_schulz
+        try:
+            return self._compiled_ns(matrix, steps=steps, eps=eps)
+        except Exception:
+            return newton_schulz(matrix, steps=steps, eps=eps)
 
     @torch.no_grad()
     def step(self, closure: Any | None = None) -> Any:
@@ -336,38 +352,43 @@ class Muon(Optimizer):
         for group in self.param_groups:
             lr = float(group["lr"])
             momentum = float(group["momentum"])
-            nesterov = bool(group.get("nesterov", True))
+            nesterov = bool(group["nesterov"])
             ns_steps = int(group["ns_steps"])
             weight_decay = float(group["weight_decay"])
             norm_eps = float(group["norm_eps"])
+            batched: dict[torch.Size, list[tuple[torch.Tensor, torch.Tensor]]] = {}
             for parameter in group["params"]:
                 if parameter.grad is None:
                     continue
                 if parameter.ndim != 2:
                     raise ValueError("Muon only accepts 2-D parameters")
                 gradient = parameter.grad
-                if not gradient.is_sparse:
-                    if gradient.is_complex():
-                        raise TypeError("Muon does not support complex parameters")
-                    state = self.state[parameter]
-                    if "momentum_buffer" not in state:
-                        state["momentum_buffer"] = torch.zeros_like(parameter, dtype=torch.float32)
-                    state["step"] = int(state.get("step", 0)) + 1
-                    buffer = state["momentum_buffer"]
-                    buffer.mul_(momentum).add_(gradient.float(), alpha=1.0 - momentum)
-                    if nesterov:
-                        direction = torch.lerp(gradient.float(), buffer, momentum)
-                    else:
-                        direction = buffer
-                    update = newton_schulz(direction, steps=ns_steps, eps=group["eps"])
-                    if bool(group["muon_plus"]):
-                        update = post_polar_normalize(update, eps=norm_eps)
-                    scale = max(1.0, parameter.shape[0] / parameter.shape[1]) ** 0.5
+                if gradient.is_sparse:
+                    raise RuntimeError("Muon does not support sparse gradients")
+                if gradient.is_complex():
+                    raise TypeError("Muon does not support complex parameters")
+                state = self.state[parameter]
+                if "momentum_buffer" not in state:
+                    state["momentum_buffer"] = torch.zeros_like(parameter, dtype=torch.float32)
+                state["step"] = int(state.get("step", 0)) + 1
+                buffer = state["momentum_buffer"]
+                buffer.mul_(momentum).add_(gradient.float(), alpha=1.0 - momentum)
+                if nesterov:
+                    direction = torch.lerp(gradient.float(), buffer, momentum)
+                else:
+                    direction = buffer
+                batched.setdefault(parameter.shape, []).append((parameter, direction))
+            for shape, entries in batched.items():
+                stacked = torch.stack([direction for _, direction in entries], dim=0)
+                updates = self._newton_schulz(stacked, steps=ns_steps, eps=float(group["eps"]))
+                if bool(group["muon_plus"]):
+                    updates = post_polar_normalize(updates, eps=norm_eps)
+                for index, (parameter, _) in enumerate(entries):
+                    update = updates[index]
+                    scale = max(1.0, shape[0] / shape[1]) ** 0.5
                     if weight_decay:
                         parameter.mul_(1.0 - lr * weight_decay)
                     parameter.add_(update.to(dtype=parameter.dtype), alpha=-lr * scale)
-                else:
-                    raise RuntimeError("Muon does not support sparse gradients")
         return loss
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
@@ -397,6 +418,7 @@ class HybridOptimizer(Optimizer):
         muon_norm_eps: float = 1e-8,
         muon_eps: float = 1e-7,
         muon_plus: bool = False,
+        compile_newton_schulz: bool = False,
     ) -> None:
         if not muon_params and not adamw_params:
             raise ValueError("hybrid optimizer requires at least one trainable parameter")
@@ -438,6 +460,7 @@ class HybridOptimizer(Optimizer):
                 eps=muon_eps,
                 muon_plus=muon_plus,
                 weight_decay=weight_decay,
+                compile_newton_schulz=compile_newton_schulz,
             )
             if muon_params
             else None
@@ -612,7 +635,10 @@ class CautiousOptimizer(Optimizer):
                     group["weight_decay"] = original_weight_decay[id(group)]
         for parameter, (old_value, group) in before.items():
             direction = old_value - parameter
-            mask = ((direction * parameter.grad) > 0).to(dtype=direction.dtype)
+            gradient = parameter.grad
+            if gradient is None:
+                continue
+            mask = ((direction * gradient) > 0).to(dtype=direction.dtype)
             scale = mask / mask.mean().clamp(min=1e-3)
             lr = float(group.get("lr", 0.0))
             weight_decay = original_weight_decay.get(id(group), 0.0)
@@ -662,11 +688,11 @@ def build_v2_optimizer(
         # Plain AdamW is the v1-compatible path and must own the complete
         # parameter set.  Hybrid routing exists only for the GLOBAL Muon mode.
         muon_params: list[torch.Tensor] = []
-        adamw_params: list[torch.Tensor] = trainable
+        adamw_params: list[torch.Tensor] = list(trainable)
     else:
         routing = route_parameters(model)
         muon_params = [parameter for _, parameter in routing.muon]
-        adamw_params = [parameter for _, parameter in routing.adamw]
+        adamw_params = [parameter for _, parameter in routing.adamw]  # type: ignore[assignment]
         # Remove duplicate IDs that can arise from aliases and role heuristics.
         if muon_params:
             muon_params = list({id(parameter): parameter for parameter in muon_params}.values())
@@ -676,7 +702,8 @@ def build_v2_optimizer(
     lr = float(optimizer_config.lr)
     muon_lr = float(getattr(optimizer_config, "muon_lr", None) or lr)
     adamw_lr = float(getattr(optimizer_config, "adamw_lr", None) or lr)
-    betas = tuple(float(value) for value in optimizer_config.betas)
+    raw_betas = tuple(float(value) for value in optimizer_config.betas)
+    betas: tuple[float, float] = (raw_betas[0], raw_betas[1])
     eps = float(optimizer_config.eps)
     weight_decay = float(optimizer_config.weight_decay)
     fused_requested = optimizer_config.fused
@@ -721,6 +748,7 @@ def build_v2_optimizer(
             muon_norm_eps=float(getattr(optimizer_config, "muon_norm_eps", 1e-8)),
             muon_eps=float(getattr(optimizer_config, "muon_eps", 1e-7)),
             muon_plus=bool(getattr(optimizer_config, "muon_plus", False)),
+            compile_newton_schulz=bool(getattr(optimizer_config, "compile_newton_schulz", False)),
         )
 
     if cautious:

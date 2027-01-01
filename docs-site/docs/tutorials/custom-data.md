@@ -38,11 +38,28 @@ data:
 The bundled reader:
 
 - reads UTF-8 incrementally;
+- shards byte ranges across DataLoader workers (aligned to newline boundaries),
+  so each worker tokenizes only its slice;
 - uses a deterministic byte tokenizer by default;
 - emits full blocks and one optional short final block;
 - pads shorter final samples to the longest sample in a batch.
 
-Use zero workers unless the dataset itself shards by worker. The bundled stream does not.
+For large corpora, prefer a pre-tokenized memory-mapped file:
+
+```yaml
+data:
+  token_memmap_path: /absolute/path/to/tokens.bin
+  token_memmap_dtype: uint32
+  block_size: 128
+  synthetic: false
+  shuffle: true
+  micro_batch_size: 2
+  target_batch_size: 8
+```
+
+The file is a flat sequence of integer token IDs (`uint16`, `uint32`, `int32`,
+or `int64`). `PreTokenizedMemmapDataset` gives map-style O(1) random access and
+supports DataLoader shuffling without text tokenization.
 
 ## Custom tokenizer
 
@@ -61,7 +78,9 @@ loader = build_dataloader(
 )
 ```
 
-A tokenizer should support incremental or boundary-safe behavior. The bundled stream carries token IDs across reads rather than raw text, which can split context-sensitive tokenizers.
+A tokenizer should support boundary-safe behavior. The stream carries token IDs
+across chunk boundaries rather than re-encoding raw text, which can split
+context-sensitive BPE/SentencePiece tokens. Pre-tokenize if that matters.
 
 ## Injected Dataset
 
@@ -146,6 +165,7 @@ The file loads with `weights_only=True`, so it can contain only safe tensors and
 
 ```text
 explicit dataset argument
+→ token_memmap_path
 → text_path
 → Dataset object in config.dataset
 → serialized dataset path
@@ -162,7 +182,11 @@ data:
   pin_memory: true
 ```
 
-When workers are enabled, the loader uses persistent workers. `shuffle` is disabled automatically for iterable datasets; implement stream-local shuffling if needed.
+When workers are enabled, the loader uses persistent workers and deterministic
+worker base seeds via a seeded `torch.Generator`. `shuffle` applies to map-style
+datasets (synthetic, memmap, serialized); iterable datasets such as text streams
+emit a `RuntimeWarning` and ignore shuffling—implement stream-local shuffling or
+use a memmap instead.
 
 ## Infinite batching
 
@@ -174,18 +198,31 @@ RuntimeError: data loader produced no batches
 
 ## Runtime vocabulary behavior
 
-`build_runtime()` passes `model.vocab_size` explicitly to `build_dataloader()`. Therefore, a non-default `data.vocab_size` is ignored through the standard config path. Keep model and data vocabularies aligned or use direct loader construction.
+`data.vocab_size` defaults to `model.vocab_size`; an explicit mismatch is
+rejected during config validation. `data.block_size` must also be no larger than
+`model.max_seq_len`. Keep model and data vocabularies aligned.
 
 ## Checkpoint position
 
-DataLoader position is not checkpointed. Resume restarts iteration and may repeat or skip examples relative to an uninterrupted process, particularly with `shuffle=False`.
+The trainer persists cumulative microbatch progress (`data_progress`) and, on
+resume, rewinds the seeded DataLoader generator to its initial state and skips
+already-consumed microbatches before continuing. This makes deterministic
+map-style/shuffled loaders resume at the same next batch. Custom stateful
+IterableDatasets must manage their own replay; exact persistent-worker internal
+state is not stored.
+
+## Token-weighted accumulation
+
+For padded batches with different valid label counts, set
+`data.token_weighted_loss: true` so accumulation weights each microbatch by its
+valid non-`-100` token count rather than equally.
 
 ## Checklist
 
 - [ ] Dataset returns batches the model accepts.
 - [ ] Labels are differentiable-loss compatible.
 - [ ] Custom collator handles variable shapes.
-- [ ] Iterable datasets shard workers if enabled.
+- [ ] Iterable datasets shard work across workers or use a memmap.
 - [ ] Tokenizer is safe at stream boundaries.
 - [ ] Dataset files and checkpoints come from trusted sources.
 - [ ] Model/data vocabulary is consistent.

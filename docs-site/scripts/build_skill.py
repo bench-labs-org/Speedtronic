@@ -19,6 +19,7 @@ REPO = ROOT.parent
 DOCS = ROOT / "docs"
 SKILL = REPO / "skills" / "speedtronic"
 REFS = SKILL / "references"
+PACKAGE_SKILL = REPO / "src" / "speedtronic" / "skill"
 
 PUBLIC_DOCS_URL = "https://speedtronic-docs.pages.dev"
 
@@ -93,6 +94,7 @@ ROUTE_TO_PAGE = {
     "operations/testing": "operations/testing.md",
     "operations/troubleshooting": "operations/troubleshooting.md",
     "operations/security-and-limitations": "operations/security-and-limitations.md",
+    "operations/agent-skill": "operations/agent-skill.md",
     "examples/shipped-configs": "examples/shipped-configs.md",
     "examples/shipped-examples": "examples/shipped-examples.md",
     "tutorials/custom-data": "tutorials/custom-data.md",
@@ -245,6 +247,47 @@ def render_references() -> tuple[dict[str, str], int]:
     return rendered, lines_written
 
 
+def package_files(rendered: dict[str, str]) -> dict[str, str]:
+    """Return the wheel-bundled mirror of SKILL.md, references, and scripts."""
+    files: dict[str, str] = {}
+    skill_md = SKILL / "SKILL.md"
+    if not skill_md.is_file():
+        raise FileNotFoundError(f"missing {skill_md}")
+    files["SKILL.md"] = skill_md.read_text(encoding="utf-8")
+    for name, content in rendered.items():
+        files[f"references/{name}"] = content
+    scripts = SKILL / "scripts"
+    if scripts.is_dir():
+        for script in sorted(scripts.glob("*.py")):
+            files[f"scripts/{script.name}"] = script.read_text(encoding="utf-8")
+    return files
+
+
+def write_bundle() -> int:
+    rendered, lines_written = render_references()
+    REFS.mkdir(parents=True, exist_ok=True)
+    for stale in REFS.glob("*.md"):
+        if stale.name not in rendered:
+            stale.unlink()
+    for name, content in rendered.items():
+        (REFS / name).write_text(content, encoding="utf-8")
+    PACKAGE_SKILL.mkdir(parents=True, exist_ok=True)
+    bundle = package_files(rendered)
+    expected_paths = {PACKAGE_SKILL / name for name in bundle}
+    for path in PACKAGE_SKILL.rglob("*"):
+        if path.is_file() and path not in expected_paths:
+            path.unlink()
+    for name, content in bundle.items():
+        target = PACKAGE_SKILL / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    print(
+        f"wrote {len(rendered)} reference files ({lines_written} lines) "
+        f"and {len(bundle)} bundled skill files"
+    )
+    return 0
+
+
 def check_references() -> int:
     rendered, _ = render_references()
     existing = {path.name: path for path in REFS.glob("*.md")} if REFS.is_dir() else {}
@@ -257,6 +300,22 @@ def check_references() -> int:
             problems.append(f"stale reference: {name}")
     for name in sorted(set(existing) - set(rendered)):
         problems.append(f"unexpected reference: {name}")
+    bundle = package_files(rendered)
+    for name, expected in bundle.items():
+        path = PACKAGE_SKILL / name
+        if not path.is_file():
+            problems.append(f"missing bundled skill file: {name}")
+        elif path.read_text(encoding="utf-8") != expected:
+            problems.append(f"stale bundled skill file: {name}")
+    if PACKAGE_SKILL.is_dir():
+        for path in sorted(PACKAGE_SKILL.rglob("*")):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(PACKAGE_SKILL)
+            if "__pycache__" in relative.parts or path.suffix in {".pyc", ".pyo"}:
+                continue
+            if relative.as_posix() not in bundle:
+                problems.append(f"unexpected bundled skill file: {relative}")
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)
@@ -266,7 +325,7 @@ def check_references() -> int:
             file=sys.stderr,
         )
         return 1
-    print(f"Agent Skill references are current ({len(rendered)} files)")
+    print(f"Agent Skill references and bundle are current ({len(rendered)} references)")
     return 0
 
 
@@ -282,18 +341,10 @@ def main(argv: list[str] | None = None) -> int:
         print("usage: build_skill.py [--check]", file=sys.stderr)
         return 2
     try:
-        rendered, lines_written = render_references()
+        return write_bundle()
     except FileNotFoundError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    REFS.mkdir(parents=True, exist_ok=True)
-    for stale in REFS.glob("*.md"):
-        if stale.name not in rendered:
-            stale.unlink()
-    for name, content in rendered.items():
-        (REFS / name).write_text(content, encoding="utf-8")
-    print(f"wrote {len(rendered)} reference files ({lines_written} lines)")
-    return 0
 
 
 if __name__ == "__main__":

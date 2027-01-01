@@ -39,8 +39,11 @@ pip install speedtronic
 # write starter configs from bundled templates (smoke, v2_smoke, diloco)
 speedtronic init --template smoke
 
-# validate schema without launching a run
-speedtronic validate --config smoke.yaml
+# validate schema without launching a run (add --check for preflight)
+speedtronic validate --config smoke.yaml --check
+
+# estimate routing/tokens/memory before spending device time
+speedtronic plan --config smoke.yaml
 
 # launch a CPU-safe synthetic training run
 speedtronic train --config smoke.yaml --device cpu
@@ -49,6 +52,13 @@ speedtronic train --config smoke.yaml --device cpu
 speedtronic init --template v2_smoke
 speedtronic train --config v2_smoke.yaml --device cpu
 ```
+
+Useful operational commands: `speedtronic doctor`, `speedtronic bench
+--config-a a.yaml --config-b b.yaml --steps 20`, `speedtronic checkpoint
+list/inspect`, `speedtronic schema`, `speedtronic skill install`, and
+`speedtronic --version`. `validate` and `train` accept stdin (`--config -`),
+repeatable `--set key=value`, `--quiet`, `--log-every N`, and
+`--summary-json PATH`.
 
 `init` refuses to overwrite an existing file unless `--force` is passed.
 
@@ -59,22 +69,27 @@ speedtronic train --config v2_smoke.yaml --device cpu
    single-node or DumbDiLoCo run.
 2. **Start from a known template** (`smoke`, `v2_smoke`, or `diloco`) and edit
    the minimum fields. Do not invent config keys: unknown keys fail fast.
-3. **Validate first.** `speedtronic validate --config <file>` parses and prints
-   the resolved config (with secrets redacted). Use `--format json` for
-   programmatic checks. Validation does not open data files or instantiate the
-   model.
-4. **Launch.** `speedtronic train --config <file>` with optional
-   `--device`, `--max-steps`, `--output-dir`, and `--resume`.
-5. **Read the events.** `train_start` reports resolved device/precision,
-   accumulation steps, parameter count, shape alignment/warnings, and OOO
-   scheduling state. `train_step` reports loss, learning rate, throughput,
-   sample/token counts, and micro-batch count. Empty/step-skip events explain
-   overflows.
-6. **Persist and resume.** Checkpoints go under `run.output_dir`; `max_steps`
-   is an absolute target. A run already at target performs no updates.
+3. **Validate and plan first.** `speedtronic validate --config <file>` parses
+   strictly and prints redacted config (`--format json` for tools). Add
+   `--check` for data/model/device/shape preflight, or run `speedtronic plan`
+   for routing and token/memory estimates. Validation alone does not open data
+   files or instantiate the model.
+4. **Launch.** `speedtronic train --config <file>` with optional `--device`,
+   `--max-steps`, `--output-dir`, `--set`, `--quiet`, `--summary-json`, and
+   `--resume`.
+5. **Read events and artifacts.** `train_start` reports resolved
+   device/precision, accumulation, parameter count, shape alignment/warnings,
+   and OOO state. `train_step` includes loss, LR, progress/ETA, throughput,
+   counters, and microbatches. Completed runs write `run_manifest.json` and a
+   self-contained `report.html` under `run.output_dir` (when `run_report` is
+   enabled); skipped-step events explain overflows/non-finite guards.
+6. **Persist and resume.** Checkpoints go under `run.output_dir` with persisted
+   data progress; `max_steps` is an absolute target. Use
+   `speedtronic checkpoint list/inspect` to review safely.
 7. **Tune deliberately.** Change one axis at a time: learning rate(s), batch
-   accumulation, precision, data workers, compile, or optimizer mode. Compare
-   loss and throughput; do not claim a speedup without measuring.
+   accumulation, precision, data workers, compile, or optimizer mode. Use
+   `speedtronic bench` for paired seeds and compare loss and throughput honestly
+   (fixed-step loss is not a convergence proof).
 
 ## Config essentials
 
@@ -273,3 +288,8 @@ Load only what the task needs:
 - Do not claim OOO/Muon speedups without measured training results; Muon can
   change the selected solution, not just speed.
 - Treat `3.0.0` as alpha and keep the limitations page in mind.
+
+## Bundled helper scripts
+
+- `scripts/validate_config.py CONFIG` validates strict config types and prints a summary.
+- `scripts/scaffold_config.py --template smoke -o smoke.yaml` writes a starter config.

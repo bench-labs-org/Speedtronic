@@ -2,17 +2,22 @@
 
 ## Data Pipeline API
 
-_Speedtronic tokenizers, datasets, collators, infinite batching, and DataLoader construction._
+_Speedtronic tokenizers, synthetic/text/memory-mapped datasets, collators, deterministic workers, and DataLoader construction._
 ### Source-selection order
 
-`build_dataloader()` selects the first available source:
+`build_dataloader()` selects the first available source in this order:
 
 1. Explicit `dataset=` argument.
-2. `data.text_path`.
-3. A live Dataset object stored in `data.dataset` when called programmatically.
-4. A serialized dataset path.
-5. Synthetic data when `synthetic=true`.
-6. Error when synthetic data is disabled and no source exists.
+2. `data.token_memmap_path` (pre-tokenized memory-mapped token IDs).
+3. `data.text_path` (streamed UTF-8 text).
+4. A live `Dataset` object stored in `data.dataset` programmatically.
+5. Serialized `data.dataset` path (safe `weights_only=True` load).
+6. Synthetic data when `data.synthetic=true`.
+7. Error when synthetic data is disabled and no source exists.
+
+`data.block_size` and `data.vocab_size` are validated against the model:
+block size must not exceed `model.max_seq_len`, and vocabulary size must match
+`model.vocab_size`.
 
 ### `CharTokenizer`
 
@@ -20,109 +25,84 @@ _Speedtronic tokenizers, datasets, collators, infinite batching, and DataLoader 
 CharTokenizer(vocab_size: int = 256)
 ```
 
-UTF-8 byte tokenizer:
-
-```python
-[byte % vocab_size for byte in text.encode("utf-8")]
-```
-
-It is deterministic and stream-friendly but not reversible when `vocab_size < 256`.
-
-Methods:
-
-- `encode(text) -> list[int]`
-- `__call__(text) -> list[int]`
+UTF-8 byte tokenizer mapping each byte to `byte % vocab_size`. Deterministic and
+stream-friendly but not reversible when `vocab_size < 256`.
 
 ### `SyntheticTokenDataset`
 
 ```python
-SyntheticTokenDataset(
-    num_samples=10_000,
-    block_size=128,
-    vocab_size=512,
-    seed=1234,
-)
+SyntheticTokenDataset(num_samples=10_000, block_size=128, vocab_size=512, seed=1234)
 ```
 
-A map-style dataset that returns:
+Returns `{"input_ids": tokens[:-1], "labels": tokens[1:]}`. Each index uses a
+generator seeded from the dataset seed plus the index, making contents independent
+of access order. For small/medium totals (`num_samples * (block_size + 1) <=
+1_000_000`) tokens are materialized once at construction for fast repeated
+epochs; larger datasets generate per item with the same deterministic sequence.
 
-```python
-{
-    "input_ids": tokens[:-1],
-    "labels": tokens[1:],
-}
-```
-
-Each index uses a generator seeded from the dataset seed plus the index, making item contents independent of access order. Negative indexes are normalized from the end.
-
-`DataConfig.num_tokens` is passed as `num_samples` by the runtime, despite its name.
+`DataConfig.num_tokens` is passed as `num_samples` by the runtime.
 
 ### `TextFileTokenDataset`
 
 ```python
-TextFileTokenDataset(
-    path,
-    block_size,
-    tokenizer=None,
-    vocab_size=256,
-)
+TextFileTokenDataset(path, block_size, tokenizer=None, vocab_size=256)
 ```
 
-An `IterableDataset` that reads UTF-8 text in chunks of `block_size * 4` characters. It combines tokenized chunks with a carry, emits groups of `block_size + 1` tokens, and retains the remainder. A final carry of at least two tokens is emitted as a short block.
-
-The default tokenizer is `CharTokenizer`.
-
-#### Tokenizer contract
-
-A tokenizer may expose:
-
-- `encode(text)`, or
-- `__call__(text)`.
-
-Tensor-like results are converted through `.tolist()`; every token is cast to `int`.
+An `IterableDataset` streaming UTF-8 in chunks. Workers shard by byte ranges
+(aligned to newline boundaries) and each worker incrementally decodes and
+tokenizes only its slice instead of reading the whole file. Blocks contain
+`block_size + 1` tokens (one for input/target shift); a final short carry of at
+least two tokens is emitted as a padded block.
 
 > **Caution** — Boundary-sensitive tokenizers
 >
 >
-> The stream carries token IDs, not raw text. This is safe for the bundled byte tokenizer but can split merges or normalization-sensitive BPE/SentencePiece tokens at read boundaries.
+> The stream carries token IDs, not raw text. This is safe for the bundled byte
+> tokenizer but can split merges or normalization-sensitive BPE/SentencePiece
+> tokens at read boundaries.
 >
 
-> **Caution** — Iterable workers
->
->
-> `TextFileTokenDataset` assigns each DataLoader worker disjoint blocks by filtering on the worker identity. Each worker still reads and tokenizes the whole file to discover its blocks, so CPU tokenization scales with worker count. Use a pre-sharded or pre-tokenized dataset for large corpora.
->
+### `PreTokenizedMemmapDataset`
+
+```python
+PreTokenizedMemmapDataset(path, block_size, *, dtype="uint32")
+```
+
+Reads a flat pre-tokenized token file via `numpy.memmap` with supported dtypes
+`uint16`, `uint32`, `int32`, `int64`. It is map-style with O(1) random access,
+supports DataLoader shuffling, shares page cache across workers, and avoids text
+tokenization and whole-file loading.
+
+```yaml
+data:
+  token_memmap_path: /data/tokens.uint32.bin
+  token_memmap_dtype: uint32
+  block_size: 128
+  synthetic: false
+```
 
 ### `collate_causal(batch)`
 
-Pads a list of causal dictionaries to the longest input:
-
-| Field | Padding |
-|---|---|
-| `input_ids` | Integer zero |
-| `labels` | Integer `-100` |
-| `attention_mask` | Boolean false |
-
-Every item must contain `input_ids` and `labels` with compatible shapes.
+Returns stacked `input_ids`/`labels` tensors. When all items share the same
+length it uses a direct stack fast path with no padding and no attention mask.
+When lengths differ it pads `input_ids` with 0, `labels` with `-100`, and returns
+a boolean `attention_mask` marking valid positions.
 
 ### `collate_batch(batch)`
 
 | First item | Result |
 |---|---|
 | `dict` | Delegate to `collate_causal` |
-| `tuple` or `list` | Transpose equal-width items; stack equal-shaped tensor columns |
+| `tuple` or `list` | Transpose equal-width items; stack equal-shape tensor columns |
 | `torch.Tensor` | Stack tensors |
 | Other | Return the original list |
 
 Empty batches raise `ValueError`. Tuple/list item widths must match.
 
-The function is not a universal PyTorch collator: arbitrary dictionaries are interpreted as causal language-model records.
-
 ### `infinite_batches(loader)`
 
-Returns an iterator that repeatedly traverses the loader. If one complete pass yields no batches, it raises `RuntimeError("data loader produced no batches")`.
-
-This makes global-step training independent of finite dataset length.
+Repeatedly traverses a loader so global-step training is independent of finite
+dataset length. Raises `RuntimeError` if an entire pass yields no batches.
 
 ### `build_dataloader(...)`
 
@@ -137,29 +117,27 @@ build_dataloader(
 ) -> DataLoader
 ```
 
-#### Dataset construction
+- Serialized dataset paths load through `safe_torch_load` (`weights_only=True`)
+  and must contain a safe `Dataset` using primitives/tensors only. Pass custom
+  Dataset classes programmatically.
+- A deterministic `torch.Generator` seeded from `data.seed` is always passed to
+  `DataLoader`: it controls map-style shuffling and makes worker base seeds/RNG
+  deterministic across runs.
+- `num_workers`, `prefetch_factor` (default 2), `pin_memory`, `drop_last`, and
+  persistent workers (enabled when workers > 0) are configurable.
+- `shuffle` is ignored with a `RuntimeWarning` for `IterableDataset` streams such
+  as text files; implement shuffling in the stream or use a memmap/map-style
+  dataset.
+- `vocab_size` resolves from runtime model vocabulary; config validation rejects
+  mismatched explicit `data.vocab_size`.
 
-- Serialized dataset paths load through `safe_torch_load` (`weights_only=True`) and must contain a safe `Dataset` value using primitives/tensors only. Custom Python `Dataset` classes cannot be pickled into this field; pass them as objects programmatically.
-- Synthetic data receives `block_size`, explicit/runtime `vocab_size`, and `data.seed`.
+### Token and sample accounting
 
-#### Loader arguments
+Trainer token counts use input tensor shapes (mask sum when `attention_mask` is
+present). For explicit pre-tokenized memmaps, tokens are counted directly from
+block shape.
 
-| Argument | Behavior |
-|---|---|
-| `batch_size` | `data.micro_batch_size` |
-| `shuffle` | `data.shuffle`, forced false for iterable datasets |
-| `num_workers` | `data.num_workers` |
-| `pin_memory` | Explicit `data.pin_memory`, otherwise `pin_memory_device` |
-| `drop_last` | `data.drop_last` |
-| `collate_fn` | `collate_batch` |
-| `prefetch_factor` | `data.prefetch_factor` or 2 when workers enabled |
-| `persistent_workers` | True when workers enabled |
-
-#### Precedence and vocab caveats
-
-The explicit `vocab_size` argument wins. `build_runtime()` always passes `model.vocab_size`, so a separately configured `data.vocab_size` has no effect through the standard YAML path.
-
-### Programmatic custom dataset
+### Custom dataset and tokenizer
 
 ```python
 from speedtronic.data import build_dataloader
@@ -173,13 +151,11 @@ loader = build_dataloader(
 )
 ```
 
-To use the custom loader through the config-only runtime, inject it or construct `Trainer` directly; `build_runtime()` does not expose dataset/tokenizer override parameters.
+`build_runtime()` does not expose dataset/tokenizer override parameters; inject
+custom loaders by constructing `Trainer` directly or using the runtime overrides
+in Python.
 
-### Token and sample accounting
-
-Trainer token counts are based on input tensor shape, not tokenizer semantics. A dictionary input with an attention mask uses the mask sum. This can differ from a tokenizer's reported token count after normalization or special tokens.
-
-### Text configuration
+### Text and memmap configuration examples
 
 ```yaml
 data:
@@ -187,16 +163,22 @@ data:
   block_size: 128
   micro_batch_size: 2
   target_batch_size: 8
-  num_workers: 0
-  prefetch_factor: null
-  pin_memory: null
-  shuffle: false
-  drop_last: true
+  num_workers: 2
+  token_weighted_loss: false
 ```
 
-Use `num_workers: 0` with the bundled text dataset unless you provide a sharding implementation.
+```yaml
+data:
+  token_memmap_path: /absolute/path/to/tokens.bin
+  token_memmap_dtype: uint32
+  block_size: 128
+  synthetic: false
+  shuffle: true
+  micro_batch_size: 2
+  target_batch_size: 8
+```
 
-For the trainer-facing contracts, continue with [Runtime and Trainer](training-api.md) and [Custom data](data.md).
+For trainer-facing contracts, continue with [Runtime and Trainer](training-api.md) and [Custom data](data.md).
 
 
 ---
@@ -235,11 +217,28 @@ data:
 The bundled reader:
 
 - reads UTF-8 incrementally;
+- shards byte ranges across DataLoader workers (aligned to newline boundaries),
+  so each worker tokenizes only its slice;
 - uses a deterministic byte tokenizer by default;
 - emits full blocks and one optional short final block;
 - pads shorter final samples to the longest sample in a batch.
 
-Use zero workers unless the dataset itself shards by worker. The bundled stream does not.
+For large corpora, prefer a pre-tokenized memory-mapped file:
+
+```yaml
+data:
+  token_memmap_path: /absolute/path/to/tokens.bin
+  token_memmap_dtype: uint32
+  block_size: 128
+  synthetic: false
+  shuffle: true
+  micro_batch_size: 2
+  target_batch_size: 8
+```
+
+The file is a flat sequence of integer token IDs (`uint16`, `uint32`, `int32`,
+or `int64`). `PreTokenizedMemmapDataset` gives map-style O(1) random access and
+supports DataLoader shuffling without text tokenization.
 
 ### Custom tokenizer
 
@@ -258,7 +257,9 @@ loader = build_dataloader(
 )
 ```
 
-A tokenizer should support incremental or boundary-safe behavior. The bundled stream carries token IDs across reads rather than raw text, which can split context-sensitive tokenizers.
+A tokenizer should support boundary-safe behavior. The stream carries token IDs
+across chunk boundaries rather than re-encoding raw text, which can split
+context-sensitive BPE/SentencePiece tokens. Pre-tokenize if that matters.
 
 ### Injected Dataset
 
@@ -343,6 +344,7 @@ The file loads with `weights_only=True`, so it can contain only safe tensors and
 
 ```text
 explicit dataset argument
+→ token_memmap_path
 → text_path
 → Dataset object in config.dataset
 → serialized dataset path
@@ -359,7 +361,11 @@ data:
   pin_memory: true
 ```
 
-When workers are enabled, the loader uses persistent workers. `shuffle` is disabled automatically for iterable datasets; implement stream-local shuffling if needed.
+When workers are enabled, the loader uses persistent workers and deterministic
+worker base seeds via a seeded `torch.Generator`. `shuffle` applies to map-style
+datasets (synthetic, memmap, serialized); iterable datasets such as text streams
+emit a `RuntimeWarning` and ignore shuffling—implement stream-local shuffling or
+use a memmap instead.
 
 ### Infinite batching
 
@@ -371,18 +377,31 @@ RuntimeError: data loader produced no batches
 
 ### Runtime vocabulary behavior
 
-`build_runtime()` passes `model.vocab_size` explicitly to `build_dataloader()`. Therefore, a non-default `data.vocab_size` is ignored through the standard config path. Keep model and data vocabularies aligned or use direct loader construction.
+`data.vocab_size` defaults to `model.vocab_size`; an explicit mismatch is
+rejected during config validation. `data.block_size` must also be no larger than
+`model.max_seq_len`. Keep model and data vocabularies aligned.
 
 ### Checkpoint position
 
-DataLoader position is not checkpointed. Resume restarts iteration and may repeat or skip examples relative to an uninterrupted process, particularly with `shuffle=False`.
+The trainer persists cumulative microbatch progress (`data_progress`) and, on
+resume, rewinds the seeded DataLoader generator to its initial state and skips
+already-consumed microbatches before continuing. This makes deterministic
+map-style/shuffled loaders resume at the same next batch. Custom stateful
+IterableDatasets must manage their own replay; exact persistent-worker internal
+state is not stored.
+
+### Token-weighted accumulation
+
+For padded batches with different valid label counts, set
+`data.token_weighted_loss: true` so accumulation weights each microbatch by its
+valid non-`-100` token count rather than equally.
 
 ### Checklist
 
 - [ ] Dataset returns batches the model accepts.
 - [ ] Labels are differentiable-loss compatible.
 - [ ] Custom collator handles variable shapes.
-- [ ] Iterable datasets shard workers if enabled.
+- [ ] Iterable datasets shard work across workers or use a memmap.
 - [ ] Tokenizer is safe at stream boundaries.
 - [ ] Dataset files and checkpoints come from trusted sources.
 - [ ] Model/data vocabulary is consistent.

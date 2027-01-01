@@ -14,7 +14,7 @@ because `speedtronic init` writes starter configurations from bundled templates.
 ## Prerequisites
 
 - Python 3.11 or newer
-- PyTorch 2.1 or newer
+- PyTorch 2.6 or newer
 - A writable working directory
 - For CPU-only installation, install an appropriate PyTorch CPU wheel first when needed
 
@@ -27,12 +27,17 @@ python -m pip install --upgrade pip
 python -m pip install speedtronic
 
 speedtronic init --template smoke
-speedtronic validate --config smoke.yaml
+speedtronic validate --config smoke.yaml --check
+speedtronic plan --config smoke.yaml
 speedtronic train --config smoke.yaml --device cpu
 ```
 
 `speedtronic init` accepts `smoke`, `v2_smoke`, and `diloco`; use `--output`
-to choose a path and `--force` to overwrite an existing file.
+to choose a path and `--force` to overwrite an existing file. `validate --check`
+runs strict parsing plus preflight model/data/device shape checks, and `plan`
+prints optimizer routing and parameter/token/memory estimates before training.
+You can also install the bundled training Agent Skill with
+`speedtronic skill install --target both`.
 
 ## Install from a source checkout
 
@@ -56,9 +61,13 @@ python -m speedtronic --help
 
 ```bash
 speedtronic validate --config configs/smoke.yaml
+speedtronic validate --config configs/smoke.yaml --check
 ```
 
-Validation parses and normalizes configuration. It does **not** instantiate the model, open the selected data, resolve hardware, or run a forward pass.
+Plain `validate` parses, strictly type-checks, applies defaults, and prints the
+normalized redacted configuration. Add `--check` to verify data paths, model
+dimensions/shapes, and device/precision resolution without training; `plan`
+adds routing and resource estimates.
 
 The effective smoke configuration has these important properties:
 
@@ -84,7 +93,8 @@ speedtronic train --config configs/smoke.yaml --device cpu
 A successful run ends with output similar to:
 
 ```text
-completed steps=4 samples=8 tokens=256 loss=<value>
+completed steps=4 samples=8 tokens=256 loss=<value> elapsed_s=<seconds>
+artifacts: output_dir=runs/smoke checkpoint=... log_file=... report=... run_manifest=...
 ```
 
 Loss is stochastic for synthetic input and initialization state, so the exact value is not contractual.
@@ -92,11 +102,19 @@ Loss is stochastic for synthetic input and initialization state, so the exact va
 Artifacts are written beneath:
 
 ```text
-runs/smoke/checkpoints/
-├── latest.json
-├── step_000000000002.pt
-└── step_000000000004.pt
+runs/smoke/
+├── checkpoints/
+│   ├── latest.json
+│   ├── step_000000000002.pt
+│   └── step_000000000004.pt
+├── run_manifest.json
+└── report.html
 ```
+
+`run_manifest.json` records package/device/config provenance and timings;
+`report.html` is a self-contained offline loss/throughput report. Use
+`--summary-json summary.json` for a machine-readable completion summary and
+`--quiet` to suppress per-step console lines while still writing files.
 
 The pointer is:
 
@@ -167,13 +185,11 @@ result = train_from_config(
 print(result.steps, result.samples, result.tokens, result.final_loss)
 ```
 
-:::tip Configure the scheduler horizon explicitly
+:::tip Scheduler horizon
 
-`SchedulerConfig.max_steps` defaults to 1000. When a shorter `run.max_steps` is
-set and the scheduler is left at that default, Speedtronic 2.0 automatically
-adopts the run target so the schedule ends with training. Set
-`scheduler.max_steps` explicitly when you want a horizon that differs from the
-run target.
+An omitted `scheduler.max_steps` defaults to the effective run/data target; an
+explicit value (including `1000`) is preserved. CLI `--max-steps` overrides the
+run, data, and scheduler targets for that invocation.
 
 :::
 
@@ -181,14 +197,15 @@ run target.
 
 For each global step:
 
-1. Fetch two synthetic microbatches.
+1. Fetch two synthetic microbatches (deterministic and seed-reproducible).
 2. Run each through the reference model in FP32.
 3. Compute a causal-language-model loss.
 4. Backpropagate each loss divided by two.
-5. Clip only if `optimizer.grad_clip` is configured.
+5. Clip only if `optimizer.grad_clip` is configured; optionally skip and log
+   non-finite loss/gradients when `optimizer.finite_check` is enabled.
 6. Perform one AdamW update.
 7. Advance the cosine scheduler.
-8. Emit `train_step` metrics.
-9. Save a checkpoint at steps 2 and 4.
+8. Emit `train_step` metrics (with progress/ETA).
+9. Save a checkpoint at steps 2 and 4 and write manifest/report at completion.
 
 Continue with [core concepts](./core-concepts) or the [architecture reference](../reference/architecture).

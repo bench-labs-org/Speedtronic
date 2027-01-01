@@ -323,23 +323,18 @@ Contract details:
 
 ### Metric hooks
 
-A hook can be:
+A hook can be a callable `(event, payload)` or an object with `on_event` and optional `finish()`/`close()`. Hook failures do not stop training; close hooks run at logger shutdown.
 
-```python
-def hook(event: str, payload: dict[str, Any]) -> None:
-    ...
-```
-
-or an object with `on_event`. Hook failures do not stop training.
-
-See [Observability](observability.md) for built-in W&B and TensorBoard adapters.
+See [Observability](observability.md) for built-in CSV, W&B, TensorBoard, and MLflow adapters.
 
 ### Optional integrations
 
 | Adapter | Dependency | Construction | Close behavior |
 |---|---|---|---|
-| `WandbHook` | `wandb` | Calls `wandb.init` | No public close method |
-| `TensorboardHook` | TensorBoard writer | Creates `SummaryWriter` | Has `close()` |
+| `CsvHook` | none | Opens/creates CSV file | `close()` / `finish()` |
+| `WandbHook` | `wandb` | Calls `wandb.init` | `close()` / `finish()` calls run finish |
+| `TensorboardHook` | TensorBoard writer | Creates `SummaryWriter` | `close()` / `finish()` |
+| `MlflowHook` | optional `mlflow` | Configures tracking/experiment | `close()` / `finish()` ends run |
 
 Install with:
 
@@ -402,7 +397,7 @@ loss_tensor
 
 or a tuple/list whose first element is a loss or compatible 3-D logits.
 
-A bare tensor is always interpreted as a loss, not logits.
+A scalar (or non-3-D) bare tensor is a loss. A bare 3-D tensor is treated as causal logits only when compatible labels are present; otherwise Speedtronic raises a clear error instead of treating logits as a loss.
 
 ### Step 3: Register a factory
 

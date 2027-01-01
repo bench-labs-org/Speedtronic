@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -289,12 +291,24 @@ class MasterOuterLoop:
             candidate_processed = processed | {item[1] for item in valid}
 
         publish_candidate = {key: value.clone() for key, value in candidate_global.items()}
+        ledger_sha = hashlib.sha256(
+            json.dumps(
+                [list(item) for item in sorted(candidate_processed)],
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         try:
             self.hub.publish_global(
                 publish_candidate,
                 outer_step=candidate_step,
                 work_dir=self.state_dir / "outgoing",
-                metadata_extra={"algorithm": "dumb_diloco", "optimizer": "nesterov_sgd"},
+                metadata_extra={
+                    "algorithm": "dumb_diloco",
+                    "optimizer": "nesterov_sgd",
+                    "protocol_version": "3",
+                    "processed_delta_count": str(len(candidate_processed)),
+                    "ledger_sha256": ledger_sha,
+                },
             )
         except Exception:
             # Nothing was committed before publication, so the live state is

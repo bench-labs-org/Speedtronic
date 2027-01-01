@@ -277,6 +277,28 @@ h1, h2, h3, h4, h5, h6 { font-family: "Liberation Sans", Arial, Helvetica, sans-
             break-after: avoid; }
 .toc li:first-child { margin-top: 0; }
 
+.quickref { page-break-after: always; }
+.quickref h2 { font-size: 17pt; margin: 0 0 3mm; }
+.quickref p { margin: 0 0 2.5mm; font-size: 9.5pt; }
+.quickref .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; }
+.quickref .card { border: 0.7pt solid #c8cdd3; border-radius: 3pt;
+                  padding: 2.5mm 3mm; background: #f7f9fb; break-inside: avoid; }
+.quickref .card h3 { font-size: 10pt; margin: 0 0 1.5mm; }
+.quickref .card pre { font-size: 7.6pt; margin: 1.5mm 0 0; padding: 2mm;
+                      page-break-inside: avoid; }
+.quickref ul { margin: 1mm 0 0 4mm; padding: 0; font-size: 8.6pt; }
+.quickref li { margin-bottom: 0.8mm; }
+.large-print body { font-size: 13pt; line-height: 1.6; }
+.large-print pre { font-size: 10.2pt; }
+.large-print :not(pre) > code { font-size: 10.5pt; }
+.large-print table { font-size: 11pt; }
+.large-print .toc li { font-size: 10pt; margin-bottom: 1.1mm; }
+.large-print .toc .grp { font-size: 10.5pt; }
+.large-print h2 { font-size: 17pt; }
+.large-print h3 { font-size: 14pt; }
+.large-print h4, .large-print h5, .large-print h6 { font-size: 12.5pt; }
+.large-print section.doc h1 { font-size: 24pt; }
+
 section.doc { page-break-before: always; }
 section.doc h1 { font-size: 20pt; margin: 0 0 5mm; padding-bottom: 2mm;
                  border-bottom: 1.5pt solid #d0d0d0; }
@@ -327,11 +349,78 @@ img, svg { max-width: 100%; }
 """
 
 
+QUICK_REFERENCE = """
+<section class="quickref" id="quick-reference">
+  <h2>Quick reference</h2>
+  <p>Speedtronic runs from one strict configuration: <code>init</code>, validate,
+  plan, train, and resume are all one command each.</p>
+  <div class="cols">
+    <div class="card">
+      <h3>First run and preflight</h3>
+      <pre><code>pip install speedtronic
+speedtronic init --template smoke -o smoke.yaml
+speedtronic validate --config smoke.yaml --check
+speedtronic plan --config smoke.yaml
+speedtronic train --config smoke.yaml --device cpu --max-steps 20</code></pre>
+    </div>
+    <div class="card">
+      <h3>Common overrides and tools</h3>
+      <pre><code>speedtronic train --config - --set run.name=demo \
+  --set optimizer.name=muon --quiet --summary-json run.json
+speedtronic checkpoint list --directory runs/demo/checkpoints
+speedtronic checkpoint inspect runs/demo/checkpoints/step_000000000020.pt
+speedtronic bench --config-a a.yaml --config-b b.yaml --steps 20
+speedtronic skill install --target both
+speedtronic schema --output speedtronic.schema.json</code></pre>
+    </div>
+    <div class="card">
+      <h3>Minimal config</h3>
+      <pre><code>run:
+  name: demo
+  max_steps: 100
+  device: cpu
+model:
+  name: reference_transformer
+  vocab_size: 256
+  max_seq_len: 64
+  n_layer: 2
+  n_head: 4
+  d_model: 64
+data:
+  block_size: 64
+  micro_batch_size: 2
+  target_batch_size: 8
+optimizer:
+  name: adamw
+  lr: 3e-4
+precision:
+  mode: auto</code></pre>
+    </div>
+    <div class="card">
+      <h3>Where things live</h3>
+      <ul>
+        <li><code>output_dir/checkpoints/</code> — resumable safe checkpoints</li>
+        <li><code>output_dir/run_manifest.json</code> — provenance and timings</li>
+        <li><code>output_dir/report.html</code> — offline loss report card</li>
+        <li><code>logging.json_file</code> — JSONL metric stream (relative to output_dir)</li>
+        <li><code>.agents/skills/speedtronic/</code> — installed training Agent Skill</li>
+        <li>Default ports/credentials: none; Hugging Face uses SDK env auth by default</li>
+      </ul>
+      <p>Docs: <code>speedtronic-docs.pages.dev</code> · Source:
+      <code>github.com/bench-labs-org/Speedtronic</code></p>
+    </div>
+  </div>
+</section>
+"""
+
+
 def build_html(
     pages: list[tuple[str, str, str, str]],
     css_href: str,
     generated: str,
     page_numbers: dict[str, int] | None = None,
+    *,
+    large_print: bool = False,
 ) -> str:
     """Assemble the merged print document.
 
@@ -361,23 +450,26 @@ def build_html(
     for _, _, route, markup in pages:
         body.append(f'<section class="doc" id="page-{slugify(route)}">{markup}</section>')
 
+    body_class = ' class="large-print"' if large_print else ""
+    variant_note = " · Large Print" if large_print else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<title>{TITLE} {VERSION}</title>
+<title>{TITLE} {VERSION}{variant_note}</title>
 <link rel="stylesheet" href="{css_href}">
 <style>{PRINT_CSS}</style>
-</head><body>
+</head><body{body_class}>
 <div class="cover">
   <img src="img/logo.svg" alt="Speedtronic logo">
   <h1>{TITLE}</h1>
   <p class="sub">GPU-agnostic PyTorch training, built for speed</p>
   <div class="meta">
     Version <code>{VERSION}</code><br>
-    Generated {generated}<br>
+    Generated {generated}{variant_note}<br>
     <code>github.com/bench-labs-org/Speedtronic</code><br>
     <code>speedtronic-docs.pages.dev</code>
   </div>
 </div>
+{QUICK_REFERENCE}
 <div class="toc">
   <h2>Contents</h2>
   <ol>{"".join(toc)}</ol>
@@ -389,6 +481,12 @@ def build_html(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--large-print-output",
+        type=Path,
+        default=None,
+        help="large-print PDF destination (default: speedtronic-documentation-large-print.pdf)",
+    )
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
 
@@ -419,6 +517,8 @@ def postprocess_pdf(
     path: Path,
     pages: list[tuple[str, str, str, str]],
     numbers: dict[str, int],
+    *,
+    large_print: bool = False,
 ) -> None:
     """Add metadata, outline, language, and remove cover header/footer chrome."""
 
@@ -426,11 +526,12 @@ def postprocess_pdf(
 
     doc = pymupdf.open(path)
     metadata = dict(doc.metadata or {})
+    suffix = " — Large Print" if large_print else ""
     metadata.update(
         {
-            "title": f"{TITLE} {VERSION}",
+            "title": f"{TITLE} {VERSION}{suffix}",
             "author": "BenchLabs",
-            "subject": f"Speedtronic {VERSION} documentation",
+            "subject": f"Speedtronic {VERSION} documentation{' (large print)' if large_print else ''}",
             "keywords": (
                 "Speedtronic, PyTorch, Muon, DumbDiLoCo, shapes, training, "
                 f"docs-sha256:{DOCS_HASH}"
@@ -507,8 +608,13 @@ def run(args) -> None:
         generated = date.today().isoformat()
         temp = BUILD / "__print.html"
 
-        def render(target: Path, numbers: dict[str, int] | None) -> None:
-            temp.write_text(build_html(pages, css_href, generated, numbers), encoding="utf-8")
+        def render(
+            target: Path, numbers: dict[str, int] | None, *, large_print: bool = False
+        ) -> None:
+            temp.write_text(
+                build_html(pages, css_href, generated, numbers, large_print=large_print),
+                encoding="utf-8",
+            )
             page.goto(f"{BASE_URL}/__print.html", wait_until="load")
             page.emulate_media(media="print")
             page.wait_for_timeout(500)
@@ -532,11 +638,11 @@ def run(args) -> None:
                 margin={"top": "16mm", "bottom": "14mm", "left": "0", "right": "0"},
             )
 
-        try:
-            probe = BUILD / "__probe.pdf"
-            render(probe, None)
+        def build_variant(target: Path, *, large_print: bool) -> None:
             import pymupdf
 
+            probe = BUILD / "__probe.pdf"
+            render(probe, None, large_print=large_print)
             with pymupdf.open(probe) as doc:
                 target_pages: list[int] = []
                 for page_index in range(1, doc.page_count):
@@ -554,26 +660,47 @@ def run(args) -> None:
                 )
             numbers = {route: target_pages[i] for i, (_, _, route, _) in enumerate(pages)}
             print(f"resolved start pages for {len(numbers)}/{len(pages)} sections")
-
             # Pass 2: placeholders and real numbers share a width, so the table
             # of contents cannot reflow and invalidate the numbers.
-            render(args.output, numbers)
-            postprocess_pdf(args.output, pages, numbers)
+            render(target, numbers, large_print=large_print)
+            postprocess_pdf(target, pages, numbers, large_print=large_print)
+
+        try:
+            build_variant(args.output, large_print=False)
+            large_output = args.large_print_output or args.output.with_name(
+                "speedtronic-documentation-large-print.pdf"
+            )
+            build_variant(large_output, large_print=True)
         finally:
             temp.unlink(missing_ok=True)
         browser.close()
+
+    # Versioned copies make `/pdf/speedtronic-documentation-<version>.pdf`
+    # permanent alongside the moving `latest` filename.
+    versioned = args.output.with_name(f"speedtronic-documentation-{VERSION}.pdf")
+    shutil.copy2(args.output, versioned)
+    large_output = args.large_print_output or args.output.with_name(
+        "speedtronic-documentation-large-print.pdf"
+    )
+    large_versioned = large_output.with_name(
+        f"speedtronic-documentation-{VERSION}-large-print.pdf"
+    )
+    shutil.copy2(large_output, large_versioned)
 
     # The PDF is authored in static/ (the Docusaurus source of truth) but the
     # deployed artifact is build/. Mirroring it here means `build:pdf` can run
     # after `build` without needing a second full build, and a stale copy can
     # never be published by accident.
     if (BUILD / "index.html").exists():
-        deployed = BUILD / "pdf" / args.output.name
-        deployed.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(args.output, deployed)
+        deployed_dir = BUILD / "pdf"
+        deployed_dir.mkdir(parents=True, exist_ok=True)
+        for source in (args.output, large_output, versioned, large_versioned):
+            shutil.copy2(source, deployed_dir / source.name)
 
     size_kb = args.output.stat().st_size / 1024
     print(f"\nwrote {args.output} ({size_kb:.0f} KB, {len(pages)} pages, {diagrams} diagrams)")
+    print(f"wrote large print: {large_output}")
+    print(f"wrote versioned PDF: {versioned}")
 
 
 if __name__ == "__main__":

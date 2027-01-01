@@ -419,3 +419,83 @@ def test_candidate_install_is_deterministic_without_background_thread(tmp_path):
         assert coordinator.after_optimizer_step(model, 2) is False
     finally:
         coordinator.stop()
+
+
+def test_async_upload_failure_is_reported_in_events(tmp_path):
+    class RecordingLogger:
+        def __init__(self):
+            self.events = []
+
+        def emit(self, event, payload):
+            self.events.append((event, dict(payload)))
+
+        def info(self, *args, **kwargs):
+            return None
+
+        def warning(self, *args, **kwargs):
+            return None
+
+    model = nn.Linear(2, 2)
+    hub = BlockingHub()
+    hub.release.set()
+    hub.fail = True
+    logger = RecordingLogger()
+    coordinator = DumbDiLoCoCoordinator(
+        DistributedConfig(
+            enabled=True,
+            node_id="node-a",
+            role="worker",
+            repo_id="org/run",
+            inner_steps=1,
+            async_delta_upload=True,
+            async_global_poll=False,
+        ),
+        model,
+        hub=hub,
+        state_dir=tmp_path,
+        logger=logger,
+    )
+    coordinator.start()
+    try:
+        assert coordinator.after_optimizer_step(model, 1) is True
+        deadline = time.time() + 2
+        while time.time() < deadline:
+            events = [event for event, _ in logger.events]
+            if "delta_upload_failed" in events:
+                break
+            time.sleep(0.01)
+        failed = [payload for event, payload in logger.events if event == "delta_upload_failed"]
+        assert failed and "synthetic upload failure" in failed[0]["error"]
+        assert coordinator._last_error is not None
+    finally:
+        coordinator.stop()
+
+
+def test_optional_delta_quantization_is_applied_before_upload(tmp_path):
+    model = nn.Linear(2, 2)
+    hub = BlockingHub()
+    hub.release.set()
+    coordinator = DumbDiLoCoCoordinator(
+        DistributedConfig(
+            enabled=True,
+            node_id="node-a",
+            role="worker",
+            repo_id="org/run",
+            inner_steps=1,
+            async_delta_upload=False,
+            async_global_poll=False,
+            delta_quantization="fp16",
+        ),
+        model,
+        hub=hub,
+        state_dir=tmp_path,
+    )
+    coordinator.start()
+    try:
+        with torch.no_grad():
+            model.weight.add_(1.0)
+        assert coordinator.after_optimizer_step(model, 1) is True
+        uploaded = hub.uploads[0][1]
+        assert all(value.dtype == torch.float16 for value in uploaded.values())
+    finally:
+        coordinator.stop()

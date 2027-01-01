@@ -48,7 +48,7 @@ def build_scheduler(
 ) -> torch.optim.lr_scheduler.LambdaLR:
     scheduler = config.scheduler
     warmup = max(0, int(scheduler.warmup_steps))
-    total = max(1, int(scheduler.max_steps))
+    total = max(1, int(scheduler.max_steps or 1))
     min_ratio = float(scheduler.min_lr_ratio)
 
     def factor(step: int) -> float:
@@ -68,6 +68,46 @@ def resolve_run_path(base: Path, value: str | os.PathLike[str]) -> Path:
     return path if path.is_absolute() else base / path
 
 
+def build_hooks(logging_config: Any, *, base_dir: str | Path | None = None) -> list[Any]:
+    """Instantiate configured tracker adapters; optional packages load lazily."""
+
+    base = Path(base_dir) if base_dir is not None else Path.cwd()
+    hooks: list[Any] = []
+    tensorboard_dir = getattr(logging_config, "tensorboard_dir", None)
+    if tensorboard_dir:
+        from .integrations import TensorboardHook
+
+        resolved = resolve_run_path(base, tensorboard_dir)
+        hooks.append(TensorboardHook(log_dir=str(resolved)))
+    wandb_project = getattr(logging_config, "wandb_project", None)
+    if wandb_project:
+        from .integrations import WandbHook
+
+        hooks.append(
+            WandbHook(
+                project=wandb_project,
+                name=getattr(logging_config, "wandb_run_name", None),
+                mode=getattr(logging_config, "wandb_mode", None),
+            )
+        )
+    csv_file = getattr(logging_config, "csv_file", None)
+    if csv_file:
+        from .integrations import CsvHook
+
+        hooks.append(CsvHook(resolve_run_path(base, csv_file)))
+    mlflow_experiment = getattr(logging_config, "mlflow_experiment", None)
+    if mlflow_experiment:
+        from .integrations import MlflowHook
+
+        hooks.append(
+            MlflowHook(
+                experiment_name=mlflow_experiment,
+                tracking_uri=getattr(logging_config, "mlflow_tracking_uri", None),
+            )
+        )
+    return hooks
+
+
 def build_logger(config: SpeedtronicConfig, *, base_dir: str | Path | None = None) -> MetricLogger:
     base = Path(base_dir) if base_dir is not None else Path(str(config.run.output_dir))
     file_name = config.logging.file
@@ -77,6 +117,7 @@ def build_logger(config: SpeedtronicConfig, *, base_dir: str | Path | None = Non
         file=str(resolve_run_path(base, file_name)) if file_name else None,
         json_file=str(resolve_run_path(base, json_name)) if json_name else None,
         every_steps=config.logging.every_steps,
+        hooks=build_hooks(config.logging, base_dir=base),
     )
 
 
@@ -174,6 +215,7 @@ train = train_from_config
 
 
 __all__ = [
+    "build_hooks",
     "build_logger",
     "build_optimizer",
     "build_runtime",

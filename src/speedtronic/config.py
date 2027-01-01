@@ -96,10 +96,17 @@ class DataConfig:
     seed: int | None = None
     max_steps: int | None = None
     token_weighted_loss: bool = False
+    token_memmap_path: str | None = None
+    token_memmap_dtype: str = "uint32"
 
     def __post_init__(self) -> None:
         if not isinstance(self.token_weighted_loss, bool):
             raise ConfigError("data.token_weighted_loss must be a boolean")
+        if self.token_memmap_path is not None and not str(self.token_memmap_path).strip():
+            raise ConfigError("data.token_memmap_path must be non-empty when set")
+        self.token_memmap_dtype = str(self.token_memmap_dtype).lower()
+        if self.token_memmap_dtype not in {"uint16", "uint32", "int32", "int64"}:
+            raise ConfigError("data.token_memmap_dtype must be uint16, uint32, int32, or int64")
         if self.micro_batch_size <= 0 or self.target_batch_size <= 0:
             raise ConfigError("batch sizes must be positive")
         if self.target_batch_size < self.micro_batch_size:
@@ -140,10 +147,13 @@ class OptimizerConfig:
     muon_norm_eps: float = 1e-8
     muon_eps: float = 1e-7
     finite_check: bool = False
+    compile_newton_schulz: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.finite_check, bool):
             raise ConfigError("optimizer.finite_check must be a boolean")
+        if not isinstance(self.compile_newton_schulz, bool):
+            raise ConfigError("optimizer.compile_newton_schulz must be a boolean")
         self.name = str(self.name).strip().lower()
         if self.name not in {"adamw", "muon"}:
             raise ConfigError("optimizer.name must be 'adamw' or 'muon'")
@@ -227,12 +237,22 @@ class LoggingConfig:
     every_steps: int = 1
     json_file: str | None = None
     metric_history_limit: int = 1000
+    tensorboard_dir: str | None = None
+    wandb_project: str | None = None
+    wandb_run_name: str | None = None
+    wandb_mode: str | None = None
+    csv_file: str | None = None
+    mlflow_experiment: str | None = None
+    mlflow_tracking_uri: str | None = None
+    run_report: bool = True
 
     def __post_init__(self) -> None:
         if self.every_steps <= 0:
             raise ConfigError("logging.every_steps must be positive")
         if self.metric_history_limit <= 0:
             raise ConfigError("logging.metric_history_limit must be positive")
+        if not isinstance(self.run_report, bool):
+            raise ConfigError("logging.run_report must be a boolean")
         self.level = self.level.upper()
 
 
@@ -299,6 +319,7 @@ class DistributedConfig:
     delta_upload_overflow: str = "skip"
     delta_upload_shutdown_timeout: float = 5.0
     async_global_poll: bool = True
+    delta_quantization: str = "none"
 
     def __post_init__(self, token: str | None = None) -> None:
         if token is not None:
@@ -359,6 +380,9 @@ class DistributedConfig:
             raise ConfigError("distributed.delta_upload_overflow must be 'skip'")
         if self.delta_upload_shutdown_timeout <= 0:
             raise ConfigError("distributed.delta_upload_shutdown_timeout must be positive")
+        self.delta_quantization = str(self.delta_quantization).lower()
+        if self.delta_quantization not in {"none", "fp16", "bf16"}:
+            raise ConfigError("distributed.delta_quantization must be none, fp16, or bf16")
         if self.enabled and not self.repo_id:
             raise ConfigError("distributed.repo_id is required for DumbDiLoCo")
 
@@ -452,6 +476,8 @@ class SpeedtronicConfig:
                 ("checkpoint.directory", self.checkpoint.directory),
                 ("logging.file", self.logging.file),
                 ("logging.json_file", self.logging.json_file),
+                ("logging.tensorboard_dir", self.logging.tensorboard_dir),
+                ("logging.csv_file", self.logging.csv_file),
                 ("distributed.cache_dir", self.distributed.cache_dir),
                 ("distributed.state_dir", self.distributed.state_dir),
             ):
@@ -489,7 +515,11 @@ class SpeedtronicConfig:
                 f"data.vocab_size={self.data.vocab_size} must match "
                 f"model.vocab_size={self.model.vocab_size}"
             )
-        if self.scheduler.max_steps > 0 and self.run.max_steps > 0:
+        if (
+            self.scheduler.max_steps is not None
+            and self.scheduler.max_steps > 0
+            and self.run.max_steps > 0
+        ):
             # A scheduler longer than the run is valid; it simply keeps the
             # final schedule point beyond this invocation.
             pass
@@ -501,7 +531,7 @@ class SpeedtronicConfig:
         result = _jsonable(asdict(self))
         distributed = result.get("distributed")
         if distributed is not None:
-            token = self.distributed.token
+            token = getattr(self.distributed, "token", None)
             if redact_secrets:
                 distributed["token"] = "<redacted>" if token else None
             else:
@@ -552,7 +582,7 @@ class SpeedtronicConfig:
         if run_raw is None:
             run_raw = {}
         if is_dataclass(run_raw) and not isinstance(run_raw, Mapping):
-            run_raw = asdict(run_raw)
+            run_raw = asdict(run_raw)  # type: ignore[arg-type]
         if not isinstance(run_raw, Mapping):
             raise ConfigError("run must be a mapping")
         run_values = dict(run_raw)
@@ -579,7 +609,7 @@ class SpeedtronicConfig:
             if optimizer_value is None:
                 optimizer_value = {}
             elif is_dataclass(optimizer_value) and not isinstance(optimizer_value, Mapping):
-                optimizer_value = asdict(optimizer_value)
+                optimizer_value = asdict(optimizer_value)  # type: ignore[arg-type]
             if not isinstance(optimizer_value, Mapping):
                 raise ConfigError("optimizer must be a mapping or optimizer name string")
             optimizer_value = dict(optimizer_value)
@@ -746,9 +776,10 @@ def _validate_value(value: Any, annotation: Any, path: str) -> None:
                 _validate_value(item, args[1], f"{path}.{key}")
         return
     if is_dataclass(annotation):
-        if not isinstance(value, annotation):
-            raise ConfigError(f"{path} must be a {annotation.__name__} mapping")
-        _validate_instance_types(value, annotation, path)
+        annotation_type = annotation if isinstance(annotation, type) else type(annotation)
+        if not isinstance(value, annotation_type):
+            raise ConfigError(f"{path} must be a {annotation_type.__name__} mapping")
+        _validate_instance_types(value, annotation_type, path)
         return
     if annotation is bool:
         if not isinstance(value, bool):
@@ -776,7 +807,7 @@ class _CompileSection:
 def _build_dataclass(cls: type[T], value: Any, path: str) -> T:
     if is_dataclass(value) and isinstance(value, cls):
         _validate_instance_types(value, cls, path)
-        return value
+        return value  # type: ignore[return-value]
     if value is None:
         return cls()
     if cls is PrecisionConfig and isinstance(value, str):
@@ -794,7 +825,8 @@ def _build_dataclass(cls: type[T], value: Any, path: str) -> T:
         if isinstance(annotation, InitVar):
             annotation = annotation.type
         if is_dataclass(annotation) and isinstance(item, Mapping):
-            kwargs[name] = _build_dataclass(annotation, item, f"{path}.{name}")
+            annotation_type = annotation if isinstance(annotation, type) else type(annotation)
+            kwargs[name] = _build_dataclass(annotation_type, item, f"{path}.{name}")
         else:
             _validate_value(item, annotation, f"{path}.{name}")
             kwargs[name] = item

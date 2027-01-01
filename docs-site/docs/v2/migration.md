@@ -1,15 +1,15 @@
 ---
-title: Migrating to 2.0.0
+title: Migrating to 3.0.0
 sidebar_label: Migration
-description: Changes from Speedtronic 0.1.0 and compatibility guidance for v2 configurations.
+description: Changes from Speedtronic 2.0.0 and 0.1.0, with compatibility guidance for version 3.0.0.
 ---
 
-# Migrating to 2.0.0
+# Migrating to 3.0.0
 
 ## Version and package identity
 
 ```text
-speedtronic==2.0.0
+speedtronic==3.0.0
 ```
 
 The PyPI distribution and import package remain exactly `speedtronic`.
@@ -51,9 +51,36 @@ model's own loss mapping.
 
 ## Scheduler target
 
-A run target shorter than the historical 1000-step scheduler default now
-synchronizes the default schedule to `run.max_steps`. Set
-`scheduler.max_steps` explicitly when a longer schedule is intentional.
+An omitted `scheduler.max_steps` follows the effective target
+(`data.max_steps` then `run.max_steps`), while an explicitly supplied horizon
+(including `1000`) is preserved. CLI `--max-steps` overrides run, data, and
+scheduler targets. Conflicting top-level run aliases vs nested values are
+rejected.
+
+## Version 3.0.0 changes
+
+- Strict config types (quoted booleans rejected), default output directory
+  `runs/<run-name>`, relative output-path containment unless
+  `run.allow_external_paths: true`, and redaction by default (`save()` writes
+  `token: null`; token excluded from `repr`/`asdict`).
+- DumbDiLoCo requires explicit `role`/`node_id`, supports `huggingface`,
+  `filesystem`, `s3`, and custom transports, uses immutable versioned globals
+  (`protocol_version: 3`), and fails closed on permanent Hub/privacy errors.
+- Checkpoints use `weights_only=True`, private permissions, persist data
+  position, bound `keep_last`, select the highest valid step, and fall back from
+  corrupt files. `latest.json` stays confined to the checkpoint directory.
+- Trainer rejects raw 3-D logits without compatible labels, skips per-microbatch
+  loss syncs, shares attention masks, optionally enforces finite checks and
+  token-weighted accumulation loss, and writes `run_manifest.json` +
+  `report.html`.
+- New CLI tools (`init`, `plan`, `doctor`, `bench`, `checkpoint`, `schema`,
+  `skill`) and CLI flags (`--set`, `--quiet`, `--log-every`, `--summary-json`,
+  `--version`, stdin `--config -`).
+- New data options (`token_memmap_path`/dtype, worker byte-range sharding for
+  text, deterministic seeded DataLoader workers), native cautious updates,
+  batched/optionally compiled Newton–Schulz, and cached capability probes.
+- Documentation/PDF/skill/llms mirrors with freshness/version/link gates and
+  versioned PDF/release bundles head. Python >=3.11 and PyTorch >=2.6.
 
 ## Distributed defaults
 
@@ -91,11 +118,14 @@ match. Muon/Muon+/cautious state is not interchangeable with an AdamW-only
 checkpoint. Resume with a changed optimizer algorithm should start a new run or
 use a deliberately migrated checkpoint.
 
-The bundled trainer checkpoint now redacts configuration secrets and includes
-DumbDiLoCo pending-upload state when a job is in flight.
+The bundled trainer checkpoint now scrubs configuration secrets and includes
+persisted data progress plus one bounded DumbDiLoCo pending-upload job when in
+flight. Checkpoint compatibility still requires matching model/optimizer state
+shapes; resume warns when optimizer/precision/model config differs.
 
 ## Deferred items
 
 Sophia, mixture-of-experts layers, FP8 training, and multi-GPU pipeline or
-tensor parallelism are not part of 2.0.0. AoT scheduling is documented as
-subsumed/deferred by `torch.compile` rather than exposed as a duplicate flag.
+tensor parallelism are not part of 3.0.0. AoT scheduling remains
+subsumed/deferred by `torch.compile`. DumbDiLoCo delta quantization/sharded
+streaming updates are also deferred and documented in the limitations page.

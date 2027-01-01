@@ -7,42 +7,96 @@ All notable Speedtronic changes are documented here. The project follows
 
 ### Fixed
 
-- Plain `optimizer.name: adamw` now optimizes every trainable parameter instead
-  of dropping Muon-eligible matrices.
-- Config parsing rejects quoted booleans and wrong scalar types instead of
-  coercing truthy strings.
-- DumbDiLoCo worker restart no longer duplicates upload threads; stop/restart
-  is bounded and refuses overlapping workers.
-- Boundary uploads are computed before a candidate global is installed, so
-  global polls cannot produce all-zero delta uploads.
-- DumbDiLoCo worker baselines follow the last installed global; the master
-  rejects stale base steps, non-finite deltas, and duplicate per-node rounds.
-- Master publication commits only after a successful publish; checkpoints no
-  longer capture uncommitted outer rounds. Hub cache is scoped per repository.
-- Local checkpoints, master state, and serialized dataset paths use
-  `weights_only=True`; `latest.json` cannot escape the checkpoint directory.
-- Hub repository privacy is verified; `model_file` paths and remote paths are
-  validated; the unsupported collaborator-grant API is no longer advertised.
+- Plain `optimizer.name: adamw` owns every trainable parameter (deduplicated)
+  instead of dropping Muon-eligible matrices; hybrid routing remains confined to
+  `muon` mode.
+- Configuration parsing rejects quoted booleans and all wrong scalar types with
+  path-qualified errors, rejects conflicting top-level/nested run aliases, keeps
+  explicit scheduler horizons (including `1000`), validates dimensions/vocab/
+  `rope_base`/head parity early, derives default `runs/<name>` output directories,
+  and rejects relative output-path traversal unless `run.allow_external_paths` is
+  true.
+- Trainer rejects raw 3-D logits when compatible labels are absent; optional
+  token-weighted accumulation weights padded microbatches by valid non-`-100`
+  label counts; optional finite checks skip+log non-finite losses/gradients and
+  abort after repeated skips.
+- DumbDiLoCo requires explicit role and path-safe node IDs, fails closed on
+  permanent Hub/privacy errors, guards worker restart races with generation-owned
+  state and unique temps, uploads boundary deltas before installing candidates,
+  advances baselines only on global installs, rejects stale/duplicate/non-finite/
+  shape-mismatched deltas, publishes immutable global weights before committing
+  state, scopes caches per repository, and persists one bounded pending upload.
 - Muon and AdamW have separate learning-rate controls; cautious updates use
-  canonical active-mask rescaling with unconditional decoupled weight decay;
-  `col_row` normalization order is correct; Muon momentum reloads as FP32.
-- Trainer rejects raw 3-D logits as a loss; attention masks are shared across
-  layers; microbatch loss accumulation avoids per-microbatch host syncs.
-- PDF export keeps internal links inside the document, adds bookmarks, tagged
-  structure, metadata, language, readable diagrams/code, and removes markers.
-- Agent Skill references are generated from canonical docs with per-file link
-  validation.
-- Documentation reconciles stale v1 claims and the Agent Skill now targets
-  training operators instead of framework developers.
-- Starter configs ship inside the package with `speedtronic init`.
+  canonical active-mask rescaling with unconditional decoupled weight decay and
+  run natively for AdamW/Muon/hybrid (snapshot fallback for arbitrary bases);
+  `col_row` normalization is correct and Muon momentum reloads as FP32.
+- Local checkpoints, master state, and serialized datasets use
+  `weights_only=True` (torch>=2.6), `latest.json` paths are pattern-validated and
+  directory-confined, loading selects the highest valid step and falls back from
+  corrupt files, and `keep_last=0` is rejected.
+- Resume skips persisted microbatch progress against the seeded DataLoader
+  generator, warns on changed optimizer/precision/model config, and reuses
+  safe/logged retry classification for Hub calls.
+- Text dataset workers shard by byte range instead of tokenizing the whole file;
+  map-style shuffling and worker base seeds use deterministic generators; padded
+  collation uses a direct stack fast path and unpadded batches skip masks.
+- PDF export rewrites links internally/to public URLs, adds bookmarks, tagged
+  structure, language/metadata, cover logo, quick-reference and large-print
+  variants, readable diagrams/print CSS, docs fingerprints, and versioned copies;
+  Agent Skill references are generated with per-file link and drift checks.
+- Config path containment/permissions (`0700` dirs, `0600` files), token
+  exclusion from `repr`/`asdict`, redaction by default in `to_dict`/`to_yaml`,
+  `token: null` in saved configs, recursive checkpoint secret scrubbing, Hub
+  remote/cache path validation, and direct Hub file-existence checks.
+- Metrics tee console+file, keep JSONL handles open, filter cadence before memory
+  probes, bound `TrainResult.metrics`, emit progress/ETA and clean warnings, and
+  close hooks idempotently.
+- Stale documentation, PDF, template, and CLI error-handling behavior reconciled
+  with code behavior.
 
 ### Added
 
-- Pluggable DumbDiLoCo transports: Hugging Face Hub (default), filesystem,
-  optional S3 via `boto3`, and custom transport injection.
-- PDF export improvements and accessibility/reflow fixes for the docs site.
-- Additional tests for config types, safe loading, DumbDiLoCo state, and
-  transports.
+- Pluggable DumbDiLoCo transports: Hugging Face Hub (default), shared
+  filesystem, optional S3 (`speedtronic[s3]`), and custom injected `SyncTransport`.
+- Protocol version 3 metadata, immutable `global/step_<n>.safetensors` global
+  files, processed-ledger count/SHA-256 digest in metadata, and optional
+  `distributed.delta_quantization` (`fp16`/`bf16`) delta upload casting.
+- Pre-tokenized memory-mapped token datasets (`data.token_memmap_path`/dtype)
+  with O(1) random access and seeded shuffle support.
+- Batched Newton–Schulz orthogonalization (one call per shape batch) with optional
+  `optimizer.compile_newton_schulz` and cached CUDA BF16/fused-AdamW probes.
+- CLI suite: `init` bundled templates, strict `validate --check`, `plan`,
+  `doctor`, paired `bench` with phase/sync/memory/fallback telemetry and optional
+  MFU, `checkpoint list/inspect`, JSON Schema export, `skill install/path`,
+  `--version`, stdin configs, `--set` overrides, `--quiet`, `--log-every`, `--summary-json`, `--csv-log`, `--tensorboard-dir`, `--wandb-project/mode`, and checked-in JSON Schema.
+- Bundled training-operator Agent Skill mirror in the wheel with helper scripts
+  (`validate_config.py`, `scaffold_config.py`), install targets `.agents/skills`
+  and `.claude/skills`, generated 16-reference layout, and validation tests.
+- Offline `run_manifest.json` + self-contained `report.html` with inline
+  accessible loss chart and phase timings; CSV, W&B, TensorBoard, and MLflow
+  tracker configuration/lifecycle; dependency-free CSV hook.
+- `llms.txt`, per-page Markdown mirrors, versioned mirror snapshots, versioned
+  PDF URLs, large-print PDF, and SHA-256 release artifact bundles.
+- Added `py.typed`, mypy configuration/CI gate, coverage gate (70%), pytest
+  timeout/randomized order/strict markers, thread-leak checks,
+  resume-equivalence tests, deterministic fake clock/retry tests, and CUDA-marked
+  smoke tests.
+- `speedtronic[s3]`, `speedtronic[docs]`, and `speedtronic[logging]` extras;
+  separate optional tracker tooling; docs/PDF extras no longer pulled by `dev`.
+
+### Changed
+
+- Requires Python >=3.11 and PyTorch >=2.6; huggingface-hub floor raised to
+  >=1.26; CI matrix covers 3.11-3.13 plus macOS/Windows jobs with current action
+  majors, Node 24, docs build gates, and clean-wheel installation smoke tests.
+- Version is canonical in `src/speedtronic/_version.py` and consumed dynamically;
+  docs/package/skill/PDF/CHANGELOG/versioned mirrors are synchronized by CI.
+- Logging/checkpoint/distributed state and cache paths resolve under
+  `run.output_dir` by default; relative paths without `..` are enforced.
+- README quickstart/PDF/skill/Python/CLI sections reorganized; `speedtronic init`
+  templates ship inside the wheel and source checkout.
+- DumbDiLoCo metadata defaults to immutable versioned global paths while still
+  reading legacy `global/latest.safetensors` metadata.
 
 ## 2.0.0 - 2026-09-25
 

@@ -276,3 +276,27 @@ def test_hub_transient_retry_exhaustion_raises_unavailable(tmp_path: Path):
         hub.verify_private_repo()
     assert exc.value.permanent is False
     assert delays == [1.0, 2.0]
+
+
+def test_publish_uses_immutable_protocol_v3_metadata(tmp_path: Path):
+    import json
+
+    api = FakeApi()
+    hub = HubClient("org/run", api=api, cache_dir=tmp_path / "cache", retry_attempts=1)
+    metadata = hub.publish_global(
+        {"weight": torch.ones(1)},
+        outer_step=5,
+        work_dir=tmp_path / "out",
+        metadata_extra={"processed_delta_count": "2", "ledger_sha256": "abc"},
+    )
+    assert metadata.protocol_version == 3
+    assert metadata.model_file == "global/step_000000000005.safetensors"
+    assert "global/step_000000000005.safetensors" in api.files
+    payload = json.loads(api.files["global/step_count.json"])
+    assert payload["protocol_version"] == 3
+    assert payload["processed_delta_count"] == "2"
+    assert payload["ledger_sha256"] == "abc"
+    with pytest.raises(HubError):
+        GlobalMetadata.from_dict({"outer_step": 1, "protocol_version": 99})
+    legacy = GlobalMetadata.from_dict({"outer_step": 1, "model_file": "global/latest.safetensors"})
+    assert legacy.protocol_version == 2

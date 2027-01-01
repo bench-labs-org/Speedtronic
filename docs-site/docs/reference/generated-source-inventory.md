@@ -17,9 +17,9 @@ This page is generated from the local repository by `scripts/generate_source_inv
 
 **Import path:** `speedtronic`<br />
 **Purpose:** Speedtronic: fast, efficient training with optional DumbDiLoCo..<br />
-**Lines:** 108
+**Lines:** 109
 
-**Imported modules:** `__future__.annotations`, `.config.CheckpointConfig`, `.config.Config`, `.config.ConfigError`, `.config.DataConfig`, `.config.DistributedConfig`, `.config.LoggingConfig`, `.config.ModelConfig`, `.config.OptimizerConfig`, `.config.PrecisionConfig`, `.config.RunConfig`, `.config.SchedulerConfig`, `.config.ShapeValidationConfig`, `.config.SpeedtronicConfig`, `.config.load_config`, `.config.load_yaml_config`, `.module_utils.set_gradient_checkpointing`, `.optimizers.CautiousOptimizer`, `.optimizers.HybridOptimizer`, `.optimizers.Muon`, `.optimizers.ParameterRouting`, `.optimizers.newton_schulz`, `.optimizers.post_polar_normalize`, `.optimizers.route_parameters`, `.registry.ModelRegistry`, `.registry.build_model`, `.registry.register_model`, `.registry.registry`, `.scheduling.StageInfo`, `.scheduling.StageStreamScheduler`, `.shapes.ShapeProfile`, `.shapes.ShapeReport`, `.shapes.ShapeWarning`, `.shapes.resolve_shape_profile`, `.shapes.validate_startup_shapes`
+**Imported modules:** `__future__.annotations`, `.config.CheckpointConfig`, `.config.Config`, `.config.ConfigError`, `.config.DataConfig`, `.config.DistributedConfig`, `.config.LoggingConfig`, `.config.ModelConfig`, `.config.OptimizerConfig`, `.config.PrecisionConfig`, `.config.RunConfig`, `.config.SchedulerConfig`, `.config.ShapeValidationConfig`, `.config.SpeedtronicConfig`, `.config.load_config`, `.config.load_yaml_config`, `.module_utils.set_gradient_checkpointing`, `.optimizers.CautiousOptimizer`, `.optimizers.HybridOptimizer`, `.optimizers.Muon`, `.optimizers.ParameterRouting`, `.optimizers.newton_schulz`, `.optimizers.post_polar_normalize`, `.optimizers.route_parameters`, `.registry.ModelRegistry`, `.registry.build_model`, `.registry.register_model`, `.registry.registry`, `.scheduling.StageInfo`, `.scheduling.StageStreamScheduler`, `.shapes.ShapeProfile`, `.shapes.ShapeReport`, `.shapes.ShapeWarning`, `.shapes.resolve_shape_profile`, `.shapes.validate_startup_shapes`, `._version.__version__`
 
 #### Function `__getattr__` {#api-speedtronic-__getattr__}
 
@@ -32,7 +32,6 @@ def __getattr__(name: str)
 | Kind | Symbol | Line |
 |---|---:|---:|
 | constant/alias | `__all__` | 42 |
-| constant/alias | `__version__` | 87 |
 
 
 ### `src/speedtronic/__main__.py`
@@ -44,13 +43,140 @@ def __getattr__(name: str)
 **Imported modules:** `.cli.main`
 
 
+### `src/speedtronic/_io.py`
+
+**Import path:** `speedtronic._io`<br />
+**Purpose:** Small filesystem helpers for private state and exclusive atomic writes..<br />
+**Lines:** 75
+
+**Imported modules:** `__future__.annotations`, `os`, `tempfile`, `pathlib.Path`, `typing.Any`, `typing.BinaryIO`, `typing.Callable`
+
+#### Function `ensure_private_dir` {#api-speedtronic-_io-ensure_private_dir}
+
+```python
+def ensure_private_dir(path: str | os.PathLike[str]) -> Path
+```
+
+Create a directory (and parents) and restrict it to the owner.
+
+#### Function `atomic_write_with` {#api-speedtronic-_io-atomic_write_with}
+
+```python
+def atomic_write_with(path: str | os.PathLike[str], writer: Callable[[BinaryIO], Any]) -> Path
+```
+
+Write through an exclusive private temp file, fsync, then replace.
+
+#### Function `atomic_write_bytes` {#api-speedtronic-_io-atomic_write_bytes}
+
+```python
+def atomic_write_bytes(path: str | os.PathLike[str], payload: bytes) -> Path
+```
+
+#### Function `atomic_write_text` {#api-speedtronic-_io-atomic_write_text}
+
+```python
+def atomic_write_text(path: str | os.PathLike[str], text: str) -> Path
+```
+
+#### Function `secure_copy` {#api-speedtronic-_io-secure_copy}
+
+```python
+def secure_copy(source: str | os.PathLike[str], destination: str | os.PathLike[str]) -> Path
+```
+
+Copy file content atomically with owner-only permissions.
+
+**Module constants and aliases**
+
+| Kind | Symbol | Line |
+|---|---:|---:|
+| constant/alias | `__all__` | 69 |
+
+
+### `src/speedtronic/_version.py`
+
+**Import path:** `speedtronic._version`<br />
+**Purpose:** Single source of truth for the Speedtronic package version..<br />
+**Lines:** 3
+
+**Module constants and aliases**
+
+| Kind | Symbol | Line |
+|---|---:|---:|
+| constant/alias | `__version__` | 3 |
+
+
+### `src/speedtronic/bench.py`
+
+**Import path:** `speedtronic.bench`<br />
+**Purpose:** Paired A/B benchmark harness with efficiency telemetry..<br />
+**Lines:** 242
+
+**Imported modules:** `__future__.annotations`, `json`, `statistics`, `tempfile`, `time`, `pathlib.Path`, `typing.Any`, `.config.ConfigError`, `.config.SpeedtronicConfig`
+
+#### Function `_load_for_bench` {#api-speedtronic-bench-_load_for_bench}
+
+```python
+def _load_for_bench(path: str, assignments: list[str]) -> SpeedtronicConfig
+```
+
+#### Function `_config_for_run` {#api-speedtronic-bench-_config_for_run}
+
+```python
+def _config_for_run(base: SpeedtronicConfig, *, seed: int, device: str | None, steps: int | None, workdir: Path) -> SpeedtronicConfig
+```
+
+#### Class `_EventCollector` {#api-speedtronic-bench-_EventCollector}
+
+```python
+class _EventCollector
+```
+
+##### Method `__init__` {#api-speedtronic-bench-_EventCollector-__init__}
+
+```python
+def __init__(self) -> None
+```
+
+##### Method `__call__` {#api-speedtronic-bench-_EventCollector-__call__}
+
+```python
+def __call__(self, event: str, payload: dict[str, Any]) -> None
+```
+
+#### Function `_run_one` {#api-speedtronic-bench-_run_one}
+
+```python
+def _run_one(config: SpeedtronicConfig, *, seed: int, device: str | None, steps: int | None, peak_tflops: float | None=None) -> dict[str, Any]
+```
+
+#### Function `run_paired_benchmark` {#api-speedtronic-bench-run_paired_benchmark}
+
+```python
+def run_paired_benchmark(config_a: SpeedtronicConfig, config_b: SpeedtronicConfig, *, steps: int | None=None, seeds: list[int] | None=None, device: str | None=None, peak_tflops: float | None=None) -> dict[str, Any]
+```
+
+#### Function `run_bench_command` {#api-speedtronic-bench-run_bench_command}
+
+```python
+def run_bench_command(args: Any) -> int
+```
+
+**Module constants and aliases**
+
+| Kind | Symbol | Line |
+|---|---:|---:|
+| constant/alias | `__all__` | 242 |
+
+
 ### `src/speedtronic/checkpoint.py`
 
 **Import path:** `speedtronic.checkpoint`<br />
 **Purpose:** Atomic local checkpoint storage and discovery..<br />
-**Lines:** 216
+**Lines:** 223
 
-**Imported modules:** `__future__.annotations`, `json`, `os`, `re`, `shutil`, `uuid`, `pathlib.Path`, `typing.Any`, `torch`
+**Imported modules:** `__future__.annotations`, `json`, `os`, `re`, `shutil`, `pathlib.Path`, `typing.Any`, `torch`, `._io.atomic_write_text`, `._io.atomic_write_with`
 
 #### Class `CheckpointError` {#api-speedtronic-checkpoint-CheckpointError}
 
@@ -160,21 +286,45 @@ def restore_rng_state(state: dict[str, Any] | None) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 209 |
+| constant/alias | `__all__` | 216 |
 
 
 ### `src/speedtronic/cli.py`
 
 **Import path:** `speedtronic.cli`<br />
 **Purpose:** Command-line interface for Speedtronic..<br />
-**Lines:** 109
+**Lines:** 561
 
-**Imported modules:** `__future__.annotations`, `argparse`, `json`, `sys`, `importlib.resources`, `pathlib.Path`, `typing.Sequence`, `.config.ConfigError`, `.config.SpeedtronicConfig`
+**Imported modules:** `__future__.annotations`, `argparse`, `json`, `sys`, `importlib.resources`, `pathlib.Path`, `typing.Any`, `typing.Sequence`, `yaml`, `..__version__`, `.config.ConfigError`, `.config.SpeedtronicConfig`, `.config._validate_relative_output_path`
 
 #### Function `_parser` {#api-speedtronic-cli-_parser}
 
 ```python
 def _parser() -> argparse.ArgumentParser
+```
+
+#### Function `_load_config` {#api-speedtronic-cli-_load_config}
+
+```python
+def _load_config(path: str) -> SpeedtronicConfig
+```
+
+#### Function `_apply_set_overrides` {#api-speedtronic-cli-_apply_set_overrides}
+
+```python
+def _apply_set_overrides(config: SpeedtronicConfig, assignments: Sequence[str]) -> SpeedtronicConfig
+```
+
+#### Function `_apply_overrides` {#api-speedtronic-cli-_apply_overrides}
+
+```python
+def _apply_overrides(config: SpeedtronicConfig, args: argparse.Namespace) -> None
+```
+
+#### Function `_preflight` {#api-speedtronic-cli-_preflight}
+
+```python
+def _preflight(config: SpeedtronicConfig) -> list[str]
 ```
 
 #### Function `_run_init` {#api-speedtronic-cli-_run_init}
@@ -183,26 +333,63 @@ def _parser() -> argparse.ArgumentParser
 def _run_init(args: argparse.Namespace) -> int
 ```
 
+#### Function `_artifact_paths` {#api-speedtronic-cli-_artifact_paths}
+
+```python
+def _artifact_paths(config: SpeedtronicConfig) -> dict[str, str \| None]
+```
+
+#### Function `_write_summary` {#api-speedtronic-cli-_write_summary}
+
+```python
+def _write_summary(path: str, payload: dict[str, Any]) -> None
+```
+
+#### Function `_run_train` {#api-speedtronic-cli-_run_train}
+
+```python
+def _run_train(config: SpeedtronicConfig, args: argparse.Namespace) -> int
+```
+
+#### Function `_run_checkpoint` {#api-speedtronic-cli-_run_checkpoint}
+
+```python
+def _run_checkpoint(args: argparse.Namespace) -> int
+```
+
 #### Function `main` {#api-speedtronic-cli-main}
 
 ```python
 def main(argv: Sequence[str] | None=None) -> int
 ```
 
+#### Function `_run_plan` {#api-speedtronic-cli-_run_plan}
+
+```python
+def _run_plan(config: SpeedtronicConfig, args: argparse.Namespace, *, check_artifacts: bool) -> int
+```
+
+#### Function `_run_doctor` {#api-speedtronic-cli-_run_doctor}
+
+```python
+def _run_doctor(args: argparse.Namespace) -> int
+```
+
 **Module constants and aliases**
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 109 |
+| constant/alias | `EXAMPLES` | 17 |
+| constant/alias | `__all__` | 561 |
 
 
 ### `src/speedtronic/config.py`
 
 **Import path:** `speedtronic.config`<br />
 **Purpose:** Configuration objects and loading helpers for Speedtronic. The configuration is intentionally data-first: a run can be represented by a YAML file or by constructing the same dataclasses in Python.<br />
-**Lines:** 732
+**Lines:** 879
 
-**Imported modules:** `__future__.annotations`, `json`, `os`, `types`, `dataclasses.asdict`, `dataclasses.dataclass`, `dataclasses.field`, `dataclasses.fields`, `dataclasses.is_dataclass`, `pathlib.Path`, `typing.Any`, `typing.Mapping`, `typing.TypeVar`, `typing.Union`, `typing.get_args`, `typing.get_origin`, `typing.get_type_hints`
+**Imported modules:** `__future__.annotations`, `difflib`, `json`, `math`, `os`, `re`, `types`, `dataclasses.InitVar`, `dataclasses.asdict`, `dataclasses.dataclass`, `dataclasses.field`, `dataclasses.fields`, `dataclasses.is_dataclass`, `pathlib.Path`, `pathlib.PurePosixPath`, `pathlib.PureWindowsPath`, `typing.Any`, `typing.Mapping`, `typing.TypeVar`, `typing.Union`, `typing.get_args`, `typing.get_origin`, `typing.get_type_hints`
 
 #### Class `ConfigError` {#api-speedtronic-config-ConfigError}
 
@@ -228,18 +415,18 @@ def __post_init__(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `name` | 29 |
-| field | `vocab_size` | 30 |
-| field | `max_seq_len` | 31 |
-| field | `n_layer` | 32 |
-| field | `n_head` | 33 |
-| field | `n_kv_head` | 34 |
-| field | `d_model` | 35 |
-| field | `d_ff` | 36 |
-| field | `dropout` | 37 |
-| field | `tie_weights` | 38 |
-| field | `rope_base` | 39 |
-| field | `gradient_checkpointing` | 40 |
+| field | `name` | 32 |
+| field | `vocab_size` | 33 |
+| field | `max_seq_len` | 34 |
+| field | `n_layer` | 35 |
+| field | `n_head` | 36 |
+| field | `n_kv_head` | 37 |
+| field | `d_model` | 38 |
+| field | `d_ff` | 39 |
+| field | `dropout` | 40 |
+| field | `tie_weights` | 41 |
+| field | `rope_base` | 42 |
+| field | `gradient_checkpointing` | 43 |
 
 #### Class `DataConfig` {#api-speedtronic-config-DataConfig}
 
@@ -269,21 +456,24 @@ def accumulation_steps(self) -> int
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `text_path` | 72 |
-| field | `dataset` | 73 |
-| field | `synthetic` | 74 |
-| field | `num_tokens` | 75 |
-| field | `vocab_size` | 76 |
-| field | `block_size` | 77 |
-| field | `micro_batch_size` | 78 |
-| field | `target_batch_size` | 79 |
-| field | `num_workers` | 80 |
-| field | `prefetch_factor` | 81 |
-| field | `pin_memory` | 82 |
-| field | `shuffle` | 83 |
-| field | `drop_last` | 84 |
-| field | `seed` | 85 |
-| field | `max_steps` | 86 |
+| field | `text_path` | 83 |
+| field | `dataset` | 84 |
+| field | `synthetic` | 85 |
+| field | `num_tokens` | 86 |
+| field | `vocab_size` | 87 |
+| field | `block_size` | 88 |
+| field | `micro_batch_size` | 89 |
+| field | `target_batch_size` | 90 |
+| field | `num_workers` | 91 |
+| field | `prefetch_factor` | 92 |
+| field | `pin_memory` | 93 |
+| field | `shuffle` | 94 |
+| field | `drop_last` | 95 |
+| field | `seed` | 96 |
+| field | `max_steps` | 97 |
+| field | `token_weighted_loss` | 98 |
+| field | `token_memmap_path` | 99 |
+| field | `token_memmap_dtype` | 100 |
 
 #### Class `OptimizerConfig` {#api-speedtronic-config-OptimizerConfig}
 
@@ -301,21 +491,23 @@ def __post_init__(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `name` | 113 |
-| field | `lr` | 114 |
-| field | `betas` | 115 |
-| field | `eps` | 116 |
-| field | `weight_decay` | 117 |
-| field | `fused` | 118 |
-| field | `grad_clip` | 119 |
-| field | `muon_plus` | 120 |
-| field | `cautious` | 121 |
-| field | `muon_lr` | 122 |
-| field | `adamw_lr` | 123 |
-| field | `muon_momentum` | 124 |
-| field | `muon_ns_steps` | 125 |
-| field | `muon_norm_eps` | 126 |
-| field | `muon_eps` | 127 |
+| field | `name` | 134 |
+| field | `lr` | 135 |
+| field | `betas` | 136 |
+| field | `eps` | 137 |
+| field | `weight_decay` | 138 |
+| field | `fused` | 139 |
+| field | `grad_clip` | 140 |
+| field | `muon_plus` | 141 |
+| field | `cautious` | 142 |
+| field | `muon_lr` | 143 |
+| field | `adamw_lr` | 144 |
+| field | `muon_momentum` | 145 |
+| field | `muon_ns_steps` | 146 |
+| field | `muon_norm_eps` | 147 |
+| field | `muon_eps` | 148 |
+| field | `finite_check` | 149 |
+| field | `compile_newton_schulz` | 150 |
 
 #### Class `SchedulerConfig` {#api-speedtronic-config-SchedulerConfig}
 
@@ -333,10 +525,10 @@ def __post_init__(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `name` | 159 |
-| field | `warmup_steps` | 160 |
-| field | `max_steps` | 161 |
-| field | `min_lr_ratio` | 162 |
+| field | `name` | 186 |
+| field | `warmup_steps` | 187 |
+| field | `max_steps` | 188 |
+| field | `min_lr_ratio` | 189 |
 
 #### Class `PrecisionConfig` {#api-speedtronic-config-PrecisionConfig}
 
@@ -354,8 +546,8 @@ def __post_init__(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `mode` | 176 |
-| field | `dtype` | 177 |
+| field | `mode` | 205 |
+| field | `dtype` | 206 |
 
 #### Class `CheckpointConfig` {#api-speedtronic-config-CheckpointConfig}
 
@@ -373,11 +565,11 @@ def __post_init__(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `enabled` | 191 |
-| field | `directory` | 192 |
-| field | `every_steps` | 193 |
-| field | `keep_last` | 194 |
-| field | `resume` | 195 |
+| field | `enabled` | 220 |
+| field | `directory` | 221 |
+| field | `every_steps` | 222 |
+| field | `keep_last` | 223 |
+| field | `resume` | 224 |
 
 #### Class `LoggingConfig` {#api-speedtronic-config-LoggingConfig}
 
@@ -395,10 +587,19 @@ def __post_init__(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `level` | 206 |
-| field | `file` | 207 |
-| field | `every_steps` | 208 |
-| field | `json_file` | 209 |
+| field | `level` | 235 |
+| field | `file` | 236 |
+| field | `every_steps` | 237 |
+| field | `json_file` | 238 |
+| field | `metric_history_limit` | 239 |
+| field | `tensorboard_dir` | 240 |
+| field | `wandb_project` | 241 |
+| field | `wandb_run_name` | 242 |
+| field | `wandb_mode` | 243 |
+| field | `csv_file` | 244 |
+| field | `mlflow_experiment` | 245 |
+| field | `mlflow_tracking_uri` | 246 |
+| field | `run_report` | 247 |
 
 #### Class `ShapeValidationConfig` {#api-speedtronic-config-ShapeValidationConfig}
 
@@ -416,13 +617,13 @@ def __post_init__(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `enabled` | 219 |
-| field | `alignment` | 220 |
-| field | `check_batch` | 221 |
-| field | `check_sequence` | 222 |
-| field | `check_model` | 223 |
-| field | `check_vocab` | 224 |
-| field | `warn_on_cpu` | 225 |
+| field | `enabled` | 261 |
+| field | `alignment` | 262 |
+| field | `check_batch` | 263 |
+| field | `check_sequence` | 264 |
+| field | `check_model` | 265 |
+| field | `check_vocab` | 266 |
+| field | `warn_on_cpu` | 267 |
 
 #### Class `DistributedConfig` {#api-speedtronic-config-DistributedConfig}
 
@@ -433,35 +634,39 @@ class DistributedConfig
 ##### Method `__post_init__` {#api-speedtronic-config-DistributedConfig-__post_init__}
 
 ```python
-def __post_init__(self) -> None
+def __post_init__(self, token: str | None=None) -> None
 ```
 
 **Class attributes and fields**
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `enabled` | 255 |
-| field | `mode` | 256 |
-| field | `role` | 257 |
-| field | `node_id` | 258 |
-| field | `collaborators` | 259 |
-| field | `inner_steps` | 260 |
-| field | `poll_interval` | 261 |
-| field | `outer_lr` | 262 |
-| field | `outer_momentum` | 263 |
-| field | `repo_id` | 264 |
-| field | `token` | 265 |
-| field | `cache_dir` | 266 |
-| field | `state_dir` | 267 |
-| field | `retry_initial` | 268 |
-| field | `retry_max` | 269 |
-| field | `retry_attempts` | 270 |
-| field | `reset_inner_optimizer` | 271 |
-| field | `async_delta_upload` | 272 |
-| field | `delta_upload_queue_size` | 273 |
-| field | `delta_upload_overflow` | 274 |
-| field | `delta_upload_shutdown_timeout` | 275 |
-| field | `async_global_poll` | 276 |
+| field | `enabled` | 297 |
+| field | `transport` | 298 |
+| field | `mode` | 299 |
+| field | `role` | 300 |
+| field | `node_id` | 301 |
+| field | `collaborators` | 302 |
+| field | `s3_region` | 303 |
+| field | `s3_endpoint_url` | 304 |
+| field | `inner_steps` | 305 |
+| field | `poll_interval` | 306 |
+| field | `outer_lr` | 307 |
+| field | `outer_momentum` | 308 |
+| field | `repo_id` | 309 |
+| field | `token` | 310 |
+| field | `cache_dir` | 311 |
+| field | `state_dir` | 312 |
+| field | `retry_initial` | 313 |
+| field | `retry_max` | 314 |
+| field | `retry_attempts` | 315 |
+| field | `reset_inner_optimizer` | 316 |
+| field | `async_delta_upload` | 317 |
+| field | `delta_upload_queue_size` | 318 |
+| field | `delta_upload_overflow` | 319 |
+| field | `delta_upload_shutdown_timeout` | 320 |
+| field | `async_global_poll` | 321 |
+| field | `delta_quantization` | 322 |
 
 #### Class `RunConfig` {#api-speedtronic-config-RunConfig}
 
@@ -479,12 +684,25 @@ def __post_init__(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `name` | 329 |
-| field | `seed` | 330 |
-| field | `device` | 331 |
-| field | `max_steps` | 332 |
-| field | `output_dir` | 333 |
-| field | `log_every` | 334 |
+| field | `name` | 400 |
+| field | `seed` | 401 |
+| field | `device` | 402 |
+| field | `max_steps` | 403 |
+| field | `output_dir` | 404 |
+| field | `log_every` | 405 |
+| field | `allow_external_paths` | 406 |
+
+#### Function `_output_dir_for` {#api-speedtronic-config-_output_dir_for}
+
+```python
+def _output_dir_for(name: str) -> str
+```
+
+#### Function `_validate_relative_output_path` {#api-speedtronic-config-_validate_relative_output_path}
+
+```python
+def _validate_relative_output_path(value: str, label: str) -> None
+```
 
 #### Class `SpeedtronicConfig` {#api-speedtronic-config-SpeedtronicConfig}
 
@@ -496,6 +714,12 @@ class SpeedtronicConfig
 
 ```python
 def __post_init__(self) -> None
+```
+
+##### Method `effective_max_steps` {#api-speedtronic-config-SpeedtronicConfig-effective_max_steps}
+
+```python
+def effective_max_steps(self) -> int
 ```
 
 ##### Method `accumulation_steps` {#api-speedtronic-config-SpeedtronicConfig-accumulation_steps}
@@ -515,13 +739,13 @@ Validate cross-section constraints and return ``self``.
 ##### Method `to_dict` {#api-speedtronic-config-SpeedtronicConfig-to_dict}
 
 ```python
-def to_dict(self, *, redact_secrets: bool=False) -> dict[str, Any]
+def to_dict(self, *, redact_secrets: bool=True) -> dict[str, Any]
 ```
 
 ##### Method `to_yaml` {#api-speedtronic-config-SpeedtronicConfig-to_yaml}
 
 ```python
-def to_yaml(self, *, redact_secrets: bool=False) -> str
+def to_yaml(self, *, redact_secrets: bool=True) -> str
 ```
 
 ##### Method `save` {#api-speedtronic-config-SpeedtronicConfig-save}
@@ -534,6 +758,12 @@ def save(self, path: str | os.PathLike[str]) -> Path
 
 ```python
 def from_dict(cls, values: Mapping[str, Any] | None=None) -> 'SpeedtronicConfig'
+```
+
+##### Method `from_yaml_text` {#api-speedtronic-config-SpeedtronicConfig-from_yaml_text}
+
+```python
+def from_yaml_text(cls, text: str, *, source: str='<yaml>') -> 'SpeedtronicConfig'
 ```
 
 ##### Method `from_yaml` {#api-speedtronic-config-SpeedtronicConfig-from_yaml}
@@ -552,20 +782,20 @@ def load(cls, source: str | os.PathLike[str] | Mapping[str, Any]) -> 'Speedtroni
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `run` | 345 |
-| field | `model` | 346 |
-| field | `data` | 347 |
-| field | `optimizer` | 348 |
-| field | `scheduler` | 349 |
-| field | `precision` | 350 |
-| field | `checkpoint` | 351 |
-| field | `logging` | 352 |
-| field | `distributed` | 353 |
-| field | `shape_validation` | 354 |
-| field | `gradient_checkpointing` | 355 |
-| field | `compile` | 356 |
-| field | `ooo_backprop` | 357 |
-| field | `ooo_streams` | 358 |
+| field | `run` | 443 |
+| field | `model` | 444 |
+| field | `data` | 445 |
+| field | `optimizer` | 446 |
+| field | `scheduler` | 447 |
+| field | `precision` | 448 |
+| field | `checkpoint` | 449 |
+| field | `logging` | 450 |
+| field | `distributed` | 451 |
+| field | `shape_validation` | 452 |
+| field | `gradient_checkpointing` | 453 |
+| field | `compile` | 454 |
+| field | `ooo_backprop` | 455 |
+| field | `ooo_streams` | 456 |
 
 #### Function `load_config` {#api-speedtronic-config-load_config}
 
@@ -577,6 +807,12 @@ def load_config(source: str | os.PathLike[str] | Mapping[str, Any]) -> Speedtron
 
 ```python
 def load_yaml_config(path: str | os.PathLike[str]) -> SpeedtronicConfig
+```
+
+#### Function `_config_field_names` {#api-speedtronic-config-_config_field_names}
+
+```python
+def _config_field_names(cls: type[Any]) -> set[str]
 ```
 
 #### Function `_validate_instance_types` {#api-speedtronic-config-_validate_instance_types}
@@ -603,7 +839,7 @@ class _CompileSection
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `enabled` | 667 |
+| field | `enabled` | 804 |
 
 #### Function `_build_dataclass` {#api-speedtronic-config-_build_dataclass}
 
@@ -627,18 +863,18 @@ def _jsonable(value: Any) -> Any
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `Config` | 574 |
-| constant/alias | `T` | 585 |
-| constant/alias | `__all__` | 716 |
+| constant/alias | `Config` | 702 |
+| constant/alias | `T` | 713 |
+| constant/alias | `__all__` | 863 |
 
 
 ### `src/speedtronic/data.py`
 
 **Import path:** `speedtronic.data`<br />
 **Purpose:** Dataset and dataloader utilities. The default data path is a small synthetic token stream so the project is usable immediately.<br />
-**Lines:** 279
+**Lines:** 395
 
-**Imported modules:** `__future__.annotations`, `collections.abc.Callable`, `collections.abc.Iterable`, `collections.abc.Iterator`, `pathlib.Path`, `typing.Any`, `torch`, `torch.utils.data.DataLoader`, `torch.utils.data.Dataset`, `torch.utils.data.IterableDataset`, `torch.utils.data.get_worker_info`, `.checkpoint.safe_torch_load`
+**Imported modules:** `__future__.annotations`, `codecs`, `warnings`, `collections.abc.Callable`, `collections.abc.Iterable`, `collections.abc.Iterator`, `pathlib.Path`, `typing.Any`, `torch`, `torch.utils.data.DataLoader`, `torch.utils.data.Dataset`, `torch.utils.data.IterableDataset`, `torch.utils.data.get_worker_info`, `.checkpoint.safe_torch_load`
 
 #### Class `CharTokenizer` {#api-speedtronic-data-CharTokenizer}
 
@@ -715,10 +951,42 @@ def __init__(self, path: str | Path, block_size: int, tokenizer: Callable[[str],
 def _encode(self, text: str) -> list[int]
 ```
 
+##### Method `_worker_bounds` {#api-speedtronic-data-TextFileTokenDataset-_worker_bounds}
+
+```python
+def _worker_bounds(self) -> tuple[int, int]
+```
+
 ##### Method `__iter__` {#api-speedtronic-data-TextFileTokenDataset-__iter__}
 
 ```python
 def __iter__(self) -> Iterator[dict[str, torch.Tensor]]
+```
+
+#### Class `PreTokenizedMemmapDataset` {#api-speedtronic-data-PreTokenizedMemmapDataset}
+
+```python
+class PreTokenizedMemmapDataset(Dataset[dict[str, torch.Tensor]])
+```
+
+Memory-mapped pre-tokenized token IDs with O(1) random access.
+
+##### Method `__init__` {#api-speedtronic-data-PreTokenizedMemmapDataset-__init__}
+
+```python
+def __init__(self, path: str | Path, block_size: int, *, dtype: str='uint32') -> None
+```
+
+##### Method `__len__` {#api-speedtronic-data-PreTokenizedMemmapDataset-__len__}
+
+```python
+def __len__(self) -> int
+```
+
+##### Method `__getitem__` {#api-speedtronic-data-PreTokenizedMemmapDataset-__getitem__}
+
+```python
+def __getitem__(self, index: int) -> dict[str, torch.Tensor]
 ```
 
 #### Function `collate_causal` {#api-speedtronic-data-collate_causal}
@@ -765,31 +1033,31 @@ explicitly supplied.
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 271 |
+| constant/alias | `__all__` | 386 |
 
 
 ### `src/speedtronic/distributed/__init__.py`
 
 **Import path:** `speedtronic.distributed`<br />
 **Purpose:** DumbDiLoCo public API..<br />
-**Lines:** 31
+**Lines:** 43
 
-**Imported modules:** `.diloco.DeltaUploadJob`, `.diloco.DumbDiLoCo`, `.diloco.DumbDiLoCoCoordinator`, `.diloco.SyncResult`, `.hub.GlobalMetadata`, `.hub.HubClient`, `.hub.HubError`, `.hub.HubTransport`, `.hub.HubUnavailable`, `.outer.MasterOuterLoop`, `.outer.NesterovOuterOptimizer`, `.tensors.average_deltas`, `.tensors.compute_pseudo_gradient`, `.tensors.load_delta`, `.tensors.load_safetensors`, `.tensors.save_safetensors`
+**Imported modules:** `.diloco.DeltaUploadJob`, `.diloco.DumbDiLoCo`, `.diloco.DumbDiLoCoCoordinator`, `.diloco.SyncResult`, `.hub.GlobalMetadata`, `.hub.HubClient`, `.hub.HubError`, `.hub.HubTransport`, `.hub.HubUnavailable`, `.outer.MasterOuterLoop`, `.outer.NesterovOuterOptimizer`, `.tensors.average_deltas`, `.tensors.compute_pseudo_gradient`, `.tensors.load_delta`, `.tensors.load_safetensors`, `.tensors.save_safetensors`, `.transport.FilesystemTransport`, `.transport.RepositoryTransport`, `.transport.S3Transport`, `.transport.SyncTransport`, `.transport.build_transport`
 
 **Module constants and aliases**
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 14 |
+| constant/alias | `__all__` | 21 |
 
 
 ### `src/speedtronic/distributed/diloco.py`
 
 **Import path:** `speedtronic.distributed.diloco`<br />
 **Purpose:** DumbDiLoCo coordinator integrated with the ordinary training loop..<br />
-**Lines:** 781
+**Lines:** 850
 
-**Imported modules:** `__future__.annotations`, `logging`, `os`, `queue`, `threading`, `time`, `dataclasses.dataclass`, `pathlib.Path`, `typing.Any`, `torch`, `.hub.GlobalMetadata`, `.hub.HubClient`, `.hub.HubPrivacyError`, `.outer.MasterOuterLoop`, `.tensors.compute_pseudo_gradient`, `.tensors.cpu_state_dict`, `.tensors.load_safetensors`
+**Imported modules:** `__future__.annotations`, `logging`, `os`, `queue`, `threading`, `time`, `dataclasses.dataclass`, `pathlib.Path`, `typing.Any`, `torch`, `.._io.ensure_private_dir`, `.hub.GlobalMetadata`, `.hub.HubPrivacyError`, `.hub.HubUnavailable`, `.outer.MasterOuterLoop`, `.tensors.compute_pseudo_gradient`, `.tensors.cpu_state_dict`, `.tensors.load_safetensors`, `.transport.build_transport`
 
 #### Class `SyncResult` {#api-speedtronic-distributed-diloco-SyncResult}
 
@@ -801,9 +1069,9 @@ class SyncResult
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `pushed` | 25 |
-| field | `loaded_global` | 26 |
-| field | `outer_step` | 27 |
+| field | `pushed` | 27 |
+| field | `loaded_global` | 28 |
+| field | `outer_step` | 29 |
 
 #### Class `DeltaUploadJob` {#api-speedtronic-distributed-diloco-DeltaUploadJob}
 
@@ -817,11 +1085,11 @@ Immutable CPU snapshot dispatched to the asynchronous uploader.
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `step` | 34 |
-| field | `base_outer_step` | 35 |
-| field | `generation` | 36 |
-| field | `delta` | 37 |
-| field | `target_state` | 38 |
+| field | `step` | 36 |
+| field | `base_outer_step` | 37 |
+| field | `generation` | 38 |
+| field | `delta` | 39 |
+| field | `target_state` | 40 |
 
 #### Class `GlobalCandidate` {#api-speedtronic-distributed-diloco-GlobalCandidate}
 
@@ -833,8 +1101,8 @@ class GlobalCandidate
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `outer_step` | 43 |
-| field | `state` | 44 |
+| field | `outer_step` | 45 |
+| field | `state` | 46 |
 
 #### Class `DumbDiLoCoCoordinator` {#api-speedtronic-distributed-diloco-DumbDiLoCoCoordinator}
 
@@ -853,7 +1121,7 @@ newer global version.  The master additionally owns a background
 ##### Method `__init__` {#api-speedtronic-distributed-diloco-DumbDiLoCoCoordinator-__init__}
 
 ```python
-def __init__(self, config: Any, model: torch.nn.Module, *, hub: HubClient | None=None, state_dir: str | Path | None=None, logger: logging.Logger | None=None) -> None
+def __init__(self, config: Any, model: torch.nn.Module, *, hub: Any | None=None, state_dir: str | Path | None=None, cache_dir: str | Path | None=None, logger: Any | None=None) -> None
 ```
 
 ##### Method `local_step` {#api-speedtronic-distributed-diloco-DumbDiLoCoCoordinator-local_step}
@@ -982,6 +1250,12 @@ def _consume_async_poll(self) -> None
 def _maybe_poll_global(self, *, force: bool=False) -> bool
 ```
 
+##### Method `_encode_delta` {#api-speedtronic-distributed-diloco-DumbDiLoCoCoordinator-_encode_delta}
+
+```python
+def _encode_delta(self, delta: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]
+```
+
 ##### Method `_upload_delta_sync` {#api-speedtronic-distributed-diloco-DumbDiLoCoCoordinator-_upload_delta_sync}
 
 ```python
@@ -1056,18 +1330,18 @@ def stop(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `LOGGER` | 20 |
-| constant/alias | `DumbDiLoCo` | 778 |
-| constant/alias | `__all__` | 781 |
+| constant/alias | `LOGGER` | 22 |
+| constant/alias | `DumbDiLoCo` | 847 |
+| constant/alias | `__all__` | 850 |
 
 
 ### `src/speedtronic/distributed/hub.py`
 
 **Import path:** `speedtronic.distributed.hub`<br />
 **Purpose:** Hugging Face Hub transport used as the DumbDiLoCo synchronization bus..<br />
-**Lines:** 395
+**Lines:** 441
 
-**Imported modules:** `__future__.annotations`, `hashlib`, `json`, `os`, `re`, `shutil`, `tempfile`, `time`, `uuid`, `dataclasses.dataclass`, `pathlib.Path`, `typing.Any`, `typing.Callable`, `.tensors.save_safetensors`
+**Imported modules:** `__future__.annotations`, `hashlib`, `json`, `os`, `re`, `shutil`, `tempfile`, `time`, `dataclasses.dataclass`, `pathlib.Path`, `pathlib.PurePosixPath`, `pathlib.PureWindowsPath`, `typing.Any`, `typing.Callable`, `.._io.atomic_write_text`, `.._io.ensure_private_dir`, `.._io.secure_copy`, `.tensors.save_safetensors`
 
 #### Class `HubError` {#api-speedtronic-distributed-hub-HubError}
 
@@ -1081,10 +1355,22 @@ class HubError(RuntimeError)
 class HubUnavailable(HubError)
 ```
 
+##### Method `__init__` {#api-speedtronic-distributed-hub-HubUnavailable-__init__}
+
+```python
+def __init__(self, message: str, *, permanent: bool=False) -> None
+```
+
 #### Class `HubPrivacyError` {#api-speedtronic-distributed-hub-HubPrivacyError}
 
 ```python
 class HubPrivacyError(HubError)
+```
+
+#### Function `_is_permanent_hub_error` {#api-speedtronic-distributed-hub-_is_permanent_hub_error}
+
+```python
+def _is_permanent_hub_error(exc: Exception) -> bool
 ```
 
 #### Class `GlobalMetadata` {#api-speedtronic-distributed-hub-GlobalMetadata}
@@ -1109,9 +1395,10 @@ def to_dict(self) -> dict[str, Any]
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `outer_step` | 34 |
-| field | `updated_at` | 35 |
-| field | `model_file` | 36 |
+| field | `outer_step` | 52 |
+| field | `updated_at` | 53 |
+| field | `model_file` | 54 |
+| field | `protocol_version` | 55 |
 
 #### Function `_repo_cache_key` {#api-speedtronic-distributed-hub-_repo_cache_key}
 
@@ -1147,6 +1434,12 @@ independent of Hub SDK version details.
 
 ```python
 def __init__(self, repo_id: str, *, token: str | None=None, cache_dir: str | os.PathLike[str] | None=None, api: Any | None=None, retry_initial: float=1.0, retry_max: float=60.0, retry_attempts: int=6, sleeper: Callable[[float], None]=time.sleep) -> None
+```
+
+##### Method `_cache_path` {#api-speedtronic-distributed-hub-HubClient-_cache_path}
+
+```python
+def _cache_path(self, *parts: str) -> Path
 ```
 
 ##### Method `api` {#api-speedtronic-distributed-hub-HubClient-api}
@@ -1257,17 +1550,17 @@ def _utc_now() -> str
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `HubTransport` | 379 |
-| constant/alias | `__all__` | 388 |
+| constant/alias | `HubTransport` | 425 |
+| constant/alias | `__all__` | 434 |
 
 
 ### `src/speedtronic/distributed/outer.py`
 
 **Import path:** `speedtronic.distributed.outer`<br />
 **Purpose:** Outer-loop optimizer and master polling loop for DumbDiLoCo..<br />
-**Lines:** 425
+**Lines:** 438
 
-**Imported modules:** `__future__.annotations`, `logging`, `threading`, `dataclasses.dataclass`, `dataclasses.field`, `datetime.datetime`, `datetime.timezone`, `pathlib.Path`, `typing.Any`, `typing.Callable`, `torch`, `..checkpoint.atomic_json_dump`, `..checkpoint.atomic_torch_save`, `..checkpoint.safe_torch_load`, `.hub.HubClient`, `.tensors.average_deltas`, `.tensors.load_delta`, `.tensors.parse_delta_path`
+**Imported modules:** `__future__.annotations`, `hashlib`, `json`, `logging`, `threading`, `dataclasses.dataclass`, `dataclasses.field`, `datetime.datetime`, `datetime.timezone`, `pathlib.Path`, `typing.Any`, `typing.Callable`, `torch`, `..checkpoint.atomic_json_dump`, `..checkpoint.atomic_torch_save`, `..checkpoint.safe_torch_load`, `.tensors.average_deltas`, `.tensors.load_delta`, `.tensors.parse_delta_path`
 
 #### Class `NesterovOuterOptimizer` {#api-speedtronic-distributed-outer-NesterovOuterOptimizer}
 
@@ -1313,11 +1606,11 @@ class OuterState
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `global_state` | 65 |
-| field | `outer_step` | 66 |
-| field | `processed_deltas` | 67 |
-| field | `momentum` | 68 |
-| field | `last_error` | 69 |
+| field | `global_state` | 66 |
+| field | `outer_step` | 67 |
+| field | `processed_deltas` | 68 |
+| field | `momentum` | 69 |
+| field | `last_error` | 70 |
 
 #### Class `MasterOuterLoop` {#api-speedtronic-distributed-outer-MasterOuterLoop}
 
@@ -1334,7 +1627,7 @@ the master role, so the training thread can continue its local loop.
 ##### Method `__init__` {#api-speedtronic-distributed-outer-MasterOuterLoop-__init__}
 
 ```python
-def __init__(self, hub: HubClient, state: dict[str, torch.Tensor], *, node_state_dir: str | Path, outer_lr: float=0.7, outer_momentum: float=0.9, poll_interval: float=60.0, on_global_update: Callable[[dict[str, torch.Tensor], int], None] | None=None, logger: logging.Logger | None=None) -> None
+def __init__(self, hub: Any, state: dict[str, torch.Tensor], *, node_state_dir: str | Path, outer_lr: float=0.7, outer_momentum: float=0.9, poll_interval: float=60.0, on_global_update: Callable[[dict[str, torch.Tensor], int], None] | None=None, logger: logging.Logger | None=None) -> None
 ```
 
 ##### Method `processed_filenames` {#api-speedtronic-distributed-outer-MasterOuterLoop-processed_filenames}
@@ -1463,17 +1756,17 @@ def _utc_now() -> str
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `LOGGER` | 18 |
-| constant/alias | `__all__` | 425 |
+| constant/alias | `LOGGER` | 19 |
+| constant/alias | `__all__` | 438 |
 
 
 ### `src/speedtronic/distributed/tensors.py`
 
 **Import path:** `speedtronic.distributed.tensors`<br />
 **Purpose:** Safetensors helpers with defensive tensor normalization..<br />
-**Lines:** 148
+**Lines:** 183
 
-**Imported modules:** `__future__.annotations`, `json`, `os`, `pathlib.Path`, `typing.Any`, `torch`
+**Imported modules:** `__future__.annotations`, `json`, `os`, `tempfile`, `pathlib.Path`, `typing.Any`, `torch`, `.._io.ensure_private_dir`
 
 #### Function `cpu_tensor` {#api-speedtronic-distributed-tensors-cpu_tensor}
 
@@ -1547,16 +1840,327 @@ def metadata_json(metadata: dict[str, str]) -> dict[str, Any]
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 136 |
+| constant/alias | `__all__` | 171 |
+
+
+### `src/speedtronic/distributed/transport.py`
+
+**Import path:** `speedtronic.distributed.transport`<br />
+**Purpose:** Pluggable repository transports for DumbDiLoCo. ``HubClient`` (Hugging Face Hub) is the default.<br />
+**Lines:** 414
+
+**Imported modules:** `__future__.annotations`, `json`, `os`, `pathlib.Path`, `typing.Any`, `typing.Protocol`, `.._io.atomic_write_text`, `.._io.ensure_private_dir`, `.._io.secure_copy`, `.hub.GlobalMetadata`, `.hub.HubClient`, `.hub.HubError`, `.hub.HubUnavailable`, `.hub._check_global_model_file`, `.hub._repo_cache_key`, `.hub._safe_remote_path`, `.hub._utc_now`, `.tensors.save_safetensors`
+
+#### Class `SyncTransport` {#api-speedtronic-distributed-transport-SyncTransport}
+
+```python
+class SyncTransport(Protocol)
+```
+
+Methods DumbDiLoCo needs from a repository transport.
+
+##### Method `create_repo` {#api-speedtronic-distributed-transport-SyncTransport-create_repo}
+
+```python
+def create_repo(self, *, private: bool=True) -> Any
+```
+
+##### Method `global_metadata` {#api-speedtronic-distributed-transport-SyncTransport-global_metadata}
+
+```python
+def global_metadata(self) -> GlobalMetadata \| None
+```
+
+##### Method `download_global` {#api-speedtronic-distributed-transport-SyncTransport-download_global}
+
+```python
+def download_global(self, local_path: Any, metadata: GlobalMetadata | None=None) -> Path
+```
+
+##### Method `publish_global` {#api-speedtronic-distributed-transport-SyncTransport-publish_global}
+
+```python
+def publish_global(self, state: dict[str, Any], *, outer_step: int, work_dir: Any=None, updated_at: str | None=None, metadata_extra: dict[str, str] | None=None) -> GlobalMetadata
+```
+
+##### Method `upload_delta` {#api-speedtronic-distributed-transport-SyncTransport-upload_delta}
+
+```python
+def upload_delta(self, state: dict[str, Any], *, node_id: str, local_step: int, base_outer_step: int, work_dir: Any=None, metadata: dict[str, str] | None=None) -> str
+```
+
+##### Method `add_collaborator` {#api-speedtronic-distributed-transport-SyncTransport-add_collaborator}
+
+```python
+def add_collaborator(self, username: str, permission: str='write') -> Any
+```
+
+##### Method `delta_paths` {#api-speedtronic-distributed-transport-SyncTransport-delta_paths}
+
+```python
+def delta_paths(self) -> list[str]
+```
+
+##### Method `download` {#api-speedtronic-distributed-transport-SyncTransport-download}
+
+```python
+def download(self, remote_path: str, local_path: Any=None) -> Path
+```
+
+##### Method `list_files` {#api-speedtronic-distributed-transport-SyncTransport-list_files}
+
+```python
+def list_files(self) -> list[str]
+```
+
+#### Class `RepositoryTransport` {#api-speedtronic-distributed-transport-RepositoryTransport}
+
+```python
+class RepositoryTransport
+```
+
+Common metadata/delta operations over a simple file repository.
+
+##### Method `__init__` {#api-speedtronic-distributed-transport-RepositoryTransport-__init__}
+
+```python
+def __init__(self, repo_id: str, *, cache_dir: str | os.PathLike[str] | None=None, token: str | None=None) -> None
+```
+
+##### Method `_cache_path` {#api-speedtronic-distributed-transport-RepositoryTransport-_cache_path}
+
+```python
+def _cache_path(self, *parts: str) -> Path
+```
+
+##### Method `create_repo` {#api-speedtronic-distributed-transport-RepositoryTransport-create_repo}
+
+```python
+def create_repo(self, *, private: bool=True) -> Any
+```
+
+##### Method `verify_private_repo` {#api-speedtronic-distributed-transport-RepositoryTransport-verify_private_repo}
+
+```python
+def verify_private_repo(self) -> None
+```
+
+##### Method `add_collaborator` {#api-speedtronic-distributed-transport-RepositoryTransport-add_collaborator}
+
+```python
+def add_collaborator(self, username: str, permission: str='write') -> Any
+```
+
+##### Method `list_files` {#api-speedtronic-distributed-transport-RepositoryTransport-list_files}
+
+```python
+def list_files(self) -> list[str]
+```
+
+##### Method `upload` {#api-speedtronic-distributed-transport-RepositoryTransport-upload}
+
+```python
+def upload(self, local_path: str | os.PathLike[str], remote_path: str) -> Any
+```
+
+##### Method `download` {#api-speedtronic-distributed-transport-RepositoryTransport-download}
+
+```python
+def download(self, remote_path: str, local_path: str | os.PathLike[str] | None=None) -> Path
+```
+
+##### Method `file_exists` {#api-speedtronic-distributed-transport-RepositoryTransport-file_exists}
+
+```python
+def file_exists(self, remote_path: str) -> bool
+```
+
+##### Method `read_json` {#api-speedtronic-distributed-transport-RepositoryTransport-read_json}
+
+```python
+def read_json(self, remote_path: str, *, default: Any=None) -> Any
+```
+
+##### Method `write_json` {#api-speedtronic-distributed-transport-RepositoryTransport-write_json}
+
+```python
+def write_json(self, remote_path: str, value: Any) -> None
+```
+
+##### Method `global_metadata` {#api-speedtronic-distributed-transport-RepositoryTransport-global_metadata}
+
+```python
+def global_metadata(self) -> GlobalMetadata \| None
+```
+
+##### Method `download_global` {#api-speedtronic-distributed-transport-RepositoryTransport-download_global}
+
+```python
+def download_global(self, local_path: str | os.PathLike[str], metadata: GlobalMetadata | None=None) -> Path
+```
+
+##### Method `publish_global` {#api-speedtronic-distributed-transport-RepositoryTransport-publish_global}
+
+```python
+def publish_global(self, state: dict[str, Any], *, outer_step: int, work_dir: str | os.PathLike[str] | None=None, updated_at: str | None=None, metadata_extra: dict[str, str] | None=None) -> GlobalMetadata
+```
+
+##### Method `upload_delta` {#api-speedtronic-distributed-transport-RepositoryTransport-upload_delta}
+
+```python
+def upload_delta(self, state: dict[str, Any], *, node_id: str, local_step: int, base_outer_step: int, work_dir: str | os.PathLike[str] | None=None, metadata: dict[str, str] | None=None) -> str
+```
+
+##### Method `delta_paths` {#api-speedtronic-distributed-transport-RepositoryTransport-delta_paths}
+
+```python
+def delta_paths(self) -> list[str]
+```
+
+#### Class `FilesystemTransport` {#api-speedtronic-distributed-transport-FilesystemTransport}
+
+```python
+class FilesystemTransport(RepositoryTransport)
+```
+
+Use a local/shared filesystem directory as the DumbDiLoCo repository.
+
+##### Method `__init__` {#api-speedtronic-distributed-transport-FilesystemTransport-__init__}
+
+```python
+def __init__(self, repo_id: str | os.PathLike[str], *, cache_dir: str | os.PathLike[str] | None=None, token: str | None=None) -> None
+```
+
+##### Method `create_repo` {#api-speedtronic-distributed-transport-FilesystemTransport-create_repo}
+
+```python
+def create_repo(self, *, private: bool=True) -> Path
+```
+
+##### Method `_destination` {#api-speedtronic-distributed-transport-FilesystemTransport-_destination}
+
+```python
+def _destination(self, remote_path: str) -> Path
+```
+
+##### Method `list_files` {#api-speedtronic-distributed-transport-FilesystemTransport-list_files}
+
+```python
+def list_files(self) -> list[str]
+```
+
+##### Method `file_exists` {#api-speedtronic-distributed-transport-FilesystemTransport-file_exists}
+
+```python
+def file_exists(self, remote_path: str) -> bool
+```
+
+##### Method `upload` {#api-speedtronic-distributed-transport-FilesystemTransport-upload}
+
+```python
+def upload(self, local_path: str | os.PathLike[str], remote_path: str) -> Path
+```
+
+##### Method `download` {#api-speedtronic-distributed-transport-FilesystemTransport-download}
+
+```python
+def download(self, remote_path: str, local_path: str | os.PathLike[str] | None=None) -> Path
+```
+
+#### Class `S3Transport` {#api-speedtronic-distributed-transport-S3Transport}
+
+```python
+class S3Transport(RepositoryTransport)
+```
+
+Use an S3 bucket/prefix with the optional ``boto3`` dependency.
+
+##### Method `__init__` {#api-speedtronic-distributed-transport-S3Transport-__init__}
+
+```python
+def __init__(self, repo_id: str, *, cache_dir: str | os.PathLike[str] | None=None, token: str | None=None, region: str | None=None, endpoint_url: str | None=None, client: Any | None=None) -> None
+```
+
+##### Method `_key` {#api-speedtronic-distributed-transport-S3Transport-_key}
+
+```python
+def _key(self, remote_path: str) -> str
+```
+
+##### Method `_is_not_found` {#api-speedtronic-distributed-transport-S3Transport-_is_not_found}
+
+```python
+def _is_not_found(exc: Exception) -> bool
+```
+
+##### Method `create_repo` {#api-speedtronic-distributed-transport-S3Transport-create_repo}
+
+```python
+def create_repo(self, *, private: bool=True) -> Any
+```
+
+##### Method `list_files` {#api-speedtronic-distributed-transport-S3Transport-list_files}
+
+```python
+def list_files(self) -> list[str]
+```
+
+##### Method `file_exists` {#api-speedtronic-distributed-transport-S3Transport-file_exists}
+
+```python
+def file_exists(self, remote_path: str) -> bool
+```
+
+##### Method `upload` {#api-speedtronic-distributed-transport-S3Transport-upload}
+
+```python
+def upload(self, local_path: str | os.PathLike[str], remote_path: str) -> Any
+```
+
+##### Method `download` {#api-speedtronic-distributed-transport-S3Transport-download}
+
+```python
+def download(self, remote_path: str, local_path: str | os.PathLike[str] | None=None) -> Path
+```
+
+#### Function `build_transport` {#api-speedtronic-distributed-transport-build_transport}
+
+```python
+def build_transport(config: Any, *, cache_dir: Any | None=None) -> SyncTransport
+```
+
+Build the configured DumbDiLoCo transport.
+
+**Module constants and aliases**
+
+| Kind | Symbol | Line |
+|---|---:|---:|
+| constant/alias | `__all__` | 408 |
 
 
 ### `src/speedtronic/hooks.py`
 
 **Import path:** `speedtronic.hooks`<br />
 **Purpose:** Optional hook and callback helpers..<br />
-**Lines:** 17
+**Lines:** 35
 
 **Imported modules:** `__future__.annotations`, `typing.Any`, `typing.Callable`
+
+#### Function `dispatch_event` {#api-speedtronic-hooks-dispatch_event}
+
+```python
+def dispatch_event(hook: Any, event: str, payload: dict[str, Any]) -> None
+```
+
+Call an object hook via ``on_event`` or a plain two-argument callable.
+
+#### Function `close_hook` {#api-speedtronic-hooks-close_hook}
+
+```python
+def close_hook(hook: Any) -> None
+```
+
+Call a hook's ``finish()`` or ``close()`` lifecycle method if present.
 
 #### Function `on_event` {#api-speedtronic-hooks-on_event}
 
@@ -1570,16 +2174,16 @@ Return a callback wrapper suitable for ``MetricLogger(hooks=...)``.
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 17 |
+| constant/alias | `__all__` | 35 |
 
 
 ### `src/speedtronic/integrations.py`
 
 **Import path:** `speedtronic.integrations`<br />
-**Purpose:** Optional logging integrations loaded only when explicitly requested..<br />
-**Lines:** 38
+**Purpose:** Optional logging integrations loaded only when explicitly configured..<br />
+**Lines:** 150
 
-**Imported modules:** `__future__.annotations`, `typing.Any`
+**Imported modules:** `__future__.annotations`, `csv`, `json`, `pathlib.Path`, `typing.Any`, `typing.TextIO`
 
 #### Class `WandbHook` {#api-speedtronic-integrations-WandbHook}
 
@@ -1590,13 +2194,25 @@ class WandbHook
 ##### Method `__init__` {#api-speedtronic-integrations-WandbHook-__init__}
 
 ```python
-def __init__(self, project: str | None=None, **settings: Any) -> None
+def __init__(self, project: str | None=None, *, name: str | None=None, mode: str | None=None, **settings: Any) -> None
 ```
 
 ##### Method `on_event` {#api-speedtronic-integrations-WandbHook-on_event}
 
 ```python
 def on_event(self, event: str, payload: dict[str, Any]) -> None
+```
+
+##### Method `close` {#api-speedtronic-integrations-WandbHook-close}
+
+```python
+def close(self) -> None
+```
+
+##### Method `finish` {#api-speedtronic-integrations-WandbHook-finish}
+
+```python
+def finish(self) -> None
 ```
 
 #### Class `TensorboardHook` {#api-speedtronic-integrations-TensorboardHook}
@@ -1623,20 +2239,90 @@ def on_event(self, event: str, payload: dict[str, Any]) -> None
 def close(self) -> None
 ```
 
+##### Method `finish` {#api-speedtronic-integrations-TensorboardHook-finish}
+
+```python
+def finish(self) -> None
+```
+
+#### Class `CsvHook` {#api-speedtronic-integrations-CsvHook}
+
+```python
+class CsvHook
+```
+
+Dependency-free CSV event log for spreadsheet-friendly run review.
+
+##### Method `__init__` {#api-speedtronic-integrations-CsvHook-__init__}
+
+```python
+def __init__(self, path: str | Path) -> None
+```
+
+##### Method `on_event` {#api-speedtronic-integrations-CsvHook-on_event}
+
+```python
+def on_event(self, event: str, payload: dict[str, Any]) -> None
+```
+
+##### Method `close` {#api-speedtronic-integrations-CsvHook-close}
+
+```python
+def close(self) -> None
+```
+
+##### Method `finish` {#api-speedtronic-integrations-CsvHook-finish}
+
+```python
+def finish(self) -> None
+```
+
+#### Class `MlflowHook` {#api-speedtronic-integrations-MlflowHook}
+
+```python
+class MlflowHook
+```
+
+Optional MLflow metrics adapter (requires the ``mlflow`` package).
+
+##### Method `__init__` {#api-speedtronic-integrations-MlflowHook-__init__}
+
+```python
+def __init__(self, experiment_name: str | None=None, tracking_uri: str | None=None) -> None
+```
+
+##### Method `on_event` {#api-speedtronic-integrations-MlflowHook-on_event}
+
+```python
+def on_event(self, event: str, payload: dict[str, Any]) -> None
+```
+
+##### Method `close` {#api-speedtronic-integrations-MlflowHook-close}
+
+```python
+def close(self) -> None
+```
+
+##### Method `finish` {#api-speedtronic-integrations-MlflowHook-finish}
+
+```python
+def finish(self) -> None
+```
+
 **Module constants and aliases**
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 38 |
+| constant/alias | `__all__` | 150 |
 
 
 ### `src/speedtronic/model.py`
 
 **Import path:** `speedtronic.model`<br />
 **Purpose:** Reference decoder-only transformer used by the examples and smoke tests..<br />
-**Lines:** 378
+**Lines:** 394
 
-**Imported modules:** `__future__.annotations`, `dataclasses.dataclass`, `typing.Any`, `torch`, `torch.nn`, `torch.nn.functional`, `torch.utils.checkpoint.checkpoint`, `.registry.register_model`
+**Imported modules:** `__future__.annotations`, `math`, `dataclasses.dataclass`, `typing.Any`, `torch`, `torch.nn`, `torch.nn.functional`, `torch.utils.checkpoint.checkpoint`, `.registry.register_model`
 
 #### Class `GPTConfig` {#api-speedtronic-model-GPTConfig}
 
@@ -1654,16 +2340,16 @@ def __post_init__(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `vocab_size` | 18 |
-| field | `block_size` | 19 |
-| field | `n_layer` | 20 |
-| field | `n_head` | 21 |
-| field | `n_kv_head` | 22 |
-| field | `d_model` | 23 |
-| field | `d_ff` | 24 |
-| field | `dropout` | 25 |
-| field | `tie_weights` | 26 |
-| field | `rope_base` | 27 |
+| field | `vocab_size` | 19 |
+| field | `block_size` | 20 |
+| field | `n_layer` | 21 |
+| field | `n_head` | 22 |
+| field | `n_kv_head` | 23 |
+| field | `d_model` | 24 |
+| field | `d_ff` | 25 |
+| field | `dropout` | 26 |
+| field | `tie_weights` | 27 |
+| field | `rope_base` | 28 |
 
 #### Class `RMSNorm` {#api-speedtronic-model-RMSNorm}
 
@@ -1817,12 +2503,12 @@ def forward(self, input_ids: torch.Tensor, labels: torch.Tensor | None=None, att
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `GPT` | 357 |
-| constant/alias | `Transformer` | 358 |
-| constant/alias | `ReferenceModel` | 359 |
-| constant/alias | `GPTModel` | 360 |
-| constant/alias | `TransformerConfig` | 361 |
-| constant/alias | `__all__` | 364 |
+| constant/alias | `GPT` | 373 |
+| constant/alias | `Transformer` | 374 |
+| constant/alias | `ReferenceModel` | 375 |
+| constant/alias | `GPTModel` | 376 |
+| constant/alias | `TransformerConfig` | 377 |
+| constant/alias | `__all__` | 380 |
 
 
 ### `src/speedtronic/module_utils.py`
@@ -1855,9 +2541,9 @@ module opts in by exposing ``set_gradient_checkpointing(enabled)``.
 
 **Import path:** `speedtronic.optimizers`<br />
 **Purpose:** v2 optimizers: pure-PyTorch Muon, Muon+, cautious wrapping, and hybrid routing..<br />
-**Lines:** 603
+**Lines:** 768
 
-**Imported modules:** `__future__.annotations`, `dataclasses.dataclass`, `typing.Any`, `typing.Iterable`, `typing.Mapping`, `typing.Sequence`, `torch`, `torch.nn`, `torch.optim.Optimizer`
+**Imported modules:** `__future__.annotations`, `math`, `dataclasses.dataclass`, `typing.Any`, `typing.Iterable`, `typing.Mapping`, `typing.Sequence`, `torch`, `torch.nn`, `torch.optim.Optimizer`
 
 #### Class `ParameterRouting` {#api-speedtronic-optimizers-ParameterRouting}
 
@@ -1871,9 +2557,9 @@ Deterministic parameter ownership for the hybrid optimizer.
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `muon` | 17 |
-| field | `adamw` | 18 |
-| field | `skipped` | 19 |
+| field | `muon` | 18 |
+| field | `adamw` | 19 |
+| field | `skipped` | 20 |
 
 #### Function `_work_dtype` {#api-speedtronic-optimizers-_work_dtype}
 
@@ -1925,6 +2611,20 @@ normalization parameters, biases, non-2D tensors, and frozen parameters are
 sent to AdamW or omitted.  A module can opt into a route with
 ``_speedtronic_optimizer_role = "muon"`` or ``"adamw"``.
 
+#### Function `_cautious_adamw_parameter_update` {#api-speedtronic-optimizers-_cautious_adamw_parameter_update}
+
+```python
+def _cautious_adamw_parameter_update(parameter: torch.Tensor, state: dict[str, Any], *, lr: float, betas: tuple[float, float], eps: float, weight_decay: float) -> None
+```
+
+Apply one native canonical-cautious AdamW update without snapshots.
+
+#### Function `_cautious_muon_parameter_update` {#api-speedtronic-optimizers-_cautious_muon_parameter_update}
+
+```python
+def _cautious_muon_parameter_update(parameter: torch.Tensor, state: dict[str, Any], *, group: Mapping[str, Any]) -> None
+```
+
 #### Class `Muon` {#api-speedtronic-optimizers-Muon}
 
 ```python
@@ -1936,7 +2636,13 @@ A pure-PyTorch Muon optimizer for routed 2-D parameter groups.
 ##### Method `__init__` {#api-speedtronic-optimizers-Muon-__init__}
 
 ```python
-def __init__(self, params: Iterable[torch.Tensor], lr: float=0.0003, momentum: float=0.95, nesterov: bool=True, ns_steps: int=5, weight_decay: float=0.0, eps: float=1e-07, norm_eps: float=1e-08, muon_plus: bool=False) -> None
+def __init__(self, params: Iterable[torch.Tensor], lr: float=0.0003, momentum: float=0.95, nesterov: bool=True, ns_steps: int=5, weight_decay: float=0.0, eps: float=1e-07, norm_eps: float=1e-08, muon_plus: bool=False, compile_newton_schulz: bool=False) -> None
+```
+
+##### Method `_newton_schulz` {#api-speedtronic-optimizers-Muon-_newton_schulz}
+
+```python
+def _newton_schulz(self, matrix: torch.Tensor, *, steps: int, eps: float) -> torch.Tensor
 ```
 
 ##### Method `step` {#api-speedtronic-optimizers-Muon-step}
@@ -1962,7 +2668,7 @@ One optimizer facade combining Muon matrices and AdamW parameters.
 ##### Method `__init__` {#api-speedtronic-optimizers-HybridOptimizer-__init__}
 
 ```python
-def __init__(self, muon_params: Sequence[torch.Tensor], adamw_params: Sequence[torch.Tensor], *, muon_lr: float, adamw_lr: float, betas: tuple[float, float], eps: float, weight_decay: float, fused: bool=False, muon_momentum: float=0.95, muon_ns_steps: int=5, muon_norm_eps: float=1e-08, muon_eps: float=1e-07, muon_plus: bool=False) -> None
+def __init__(self, muon_params: Sequence[torch.Tensor], adamw_params: Sequence[torch.Tensor], *, muon_lr: float, adamw_lr: float, betas: tuple[float, float], eps: float, weight_decay: float, fused: bool=False, muon_momentum: float=0.95, muon_ns_steps: int=5, muon_norm_eps: float=1e-08, muon_eps: float=1e-07, muon_plus: bool=False, compile_newton_schulz: bool=False) -> None
 ```
 
 ##### Method `_bind_children` {#api-speedtronic-optimizers-HybridOptimizer-_bind_children}
@@ -1982,6 +2688,14 @@ def _sync_children(self) -> None
 ```python
 def step(self, closure: Any | None=None) -> Any
 ```
+
+##### Method `cautious_step` {#api-speedtronic-optimizers-HybridOptimizer-cautious_step}
+
+```python
+def cautious_step(self) -> None
+```
+
+Native canonical-cautious step over both algorithm branches.
 
 ##### Method `load_state_dict` {#api-speedtronic-optimizers-HybridOptimizer-load_state_dict}
 
@@ -2007,6 +2721,12 @@ integrations.
 
 ```python
 def __init__(self, base: Optimizer) -> None
+```
+
+##### Method `_native_adamw_supported` {#api-speedtronic-optimizers-CautiousOptimizer-_native_adamw_supported}
+
+```python
+def _native_adamw_supported(base: torch.optim.AdamW) -> bool
 ```
 
 ##### Method `step` {#api-speedtronic-optimizers-CautiousOptimizer-step}
@@ -2051,16 +2771,59 @@ Build AdamW, hybrid Muon/AdamW, and cautious variants from config.
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 594 |
+| constant/alias | `__all__` | 759 |
+
+
+### `src/speedtronic/plan.py`
+
+**Import path:** `speedtronic.plan`<br />
+**Purpose:** Dry-run planning and environment diagnostics for Speedtronic..<br />
+**Lines:** 306
+
+**Imported modules:** `__future__.annotations`, `pathlib.Path`, `typing.Any`, `..__version__`, `.config.ConfigError`, `.config.SpeedtronicConfig`
+
+#### Function `_routing_summary` {#api-speedtronic-plan-_routing_summary}
+
+```python
+def _routing_summary(config: SpeedtronicConfig, model: Any) -> dict[str, Any]
+```
+
+#### Function `_data_checks` {#api-speedtronic-plan-_data_checks}
+
+```python
+def _data_checks(config: SpeedtronicConfig) -> list[str]
+```
+
+#### Function `_hub_checks` {#api-speedtronic-plan-_hub_checks}
+
+```python
+def _hub_checks(config: SpeedtronicConfig) -> dict[str, Any]
+```
+
+#### Function `build_plan` {#api-speedtronic-plan-build_plan}
+
+```python
+def build_plan(config: SpeedtronicConfig) -> dict[str, Any]
+```
+
+Resolve configuration/model/device and return a structured preflight plan.
+
+#### Function `run_doctor` {#api-speedtronic-plan-run_doctor}
+
+```python
+def run_doctor(config_path: str | None=None, *, device: str | None=None) -> dict[str, Any]
+```
+
+Check the Python environment and optionally preflight one configuration.
 
 
 ### `src/speedtronic/precision.py`
 
 **Import path:** `speedtronic.precision`<br />
 **Purpose:** Hardware capability detection and mixed-precision helpers..<br />
-**Lines:** 147
+**Lines:** 169
 
-**Imported modules:** `__future__.annotations`, `contextlib.nullcontext`, `dataclasses.dataclass`, `typing.Any`
+**Imported modules:** `__future__.annotations`, `functools`, `warnings`, `contextlib.nullcontext`, `dataclasses.dataclass`, `typing.Any`
 
 #### Class `PrecisionPlan` {#api-speedtronic-precision-PrecisionPlan}
 
@@ -2078,11 +2841,12 @@ def is_mixed_precision(self) -> bool
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `mode` | 12 |
-| field | `dtype` | 13 |
-| field | `use_scaler` | 14 |
-| field | `autocast_enabled` | 15 |
-| field | `device_type` | 16 |
+| field | `mode` | 14 |
+| field | `dtype` | 15 |
+| field | `use_scaler` | 16 |
+| field | `autocast_enabled` | 17 |
+| field | `device_type` | 18 |
+| field | `fallback_reason` | 19 |
 
 #### Function `resolve_device` {#api-speedtronic-precision-resolve_device}
 
@@ -2100,6 +2864,12 @@ Resolve a precision config against the actual device.
 
 The explicit mode wins, except that an explicit unsupported mixed mode
 falls back to a safe mode rather than making a run unusable.
+
+#### Function `_cuda_bf16_supported` {#api-speedtronic-precision-_cuda_bf16_supported}
+
+```python
+def _cuda_bf16_supported() -> bool
+```
 
 #### Function `autocast_context` {#api-speedtronic-precision-autocast_context}
 
@@ -2129,16 +2899,17 @@ def parameter_count(model: Any) -> int
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 140 |
+| constant/alias | `_FUSED_ADAMW_CACHE` | 134 |
+| constant/alias | `__all__` | 162 |
 
 
 ### `src/speedtronic/profiling.py`
 
 **Import path:** `speedtronic.profiling`<br />
 **Purpose:** Lightweight stdout/file metrics and pluggable training hooks..<br />
-**Lines:** 147
+**Lines:** 175
 
-**Imported modules:** `__future__.annotations`, `json`, `logging`, `sys`, `threading`, `time`, `dataclasses.dataclass`, `pathlib.Path`, `typing.Any`, `typing.Callable`, `typing.Protocol`, `typing.TextIO`
+**Imported modules:** `__future__.annotations`, `json`, `logging`, `os`, `sys`, `threading`, `time`, `uuid`, `dataclasses.dataclass`, `pathlib.Path`, `typing.Any`, `typing.Callable`, `typing.Protocol`, `typing.TextIO`, `.hooks.close_hook`, `.hooks.dispatch_event`
 
 #### Class `TrainingHook` {#api-speedtronic-profiling-TrainingHook}
 
@@ -2224,12 +2995,12 @@ def close(self) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `level` | 40 |
-| field | `file` | 41 |
-| field | `json_file` | 42 |
-| field | `every_steps` | 43 |
-| field | `stream` | 44 |
-| field | `hooks` | 45 |
+| field | `level` | 44 |
+| field | `file` | 45 |
+| field | `json_file` | 46 |
+| field | `every_steps` | 47 |
+| field | `stream` | 48 |
+| field | `hooks` | 49 |
 
 #### Function `_format_metrics` {#api-speedtronic-profiling-_format_metrics}
 
@@ -2261,9 +3032,9 @@ def on_event(self, event: str, payload: dict[str, Any]) -> None
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `Metric` | 14 |
-| constant/alias | `Hook` | 15 |
-| constant/alias | `__all__` | 147 |
+| constant/alias | `Metric` | 18 |
+| constant/alias | `Hook` | 19 |
+| constant/alias | `__all__` | 175 |
 
 
 ### `src/speedtronic/registry.py`
@@ -2344,13 +3115,54 @@ passed through without interpretation.
 | constant/alias | `__all__` | 75 |
 
 
+### `src/speedtronic/report.py`
+
+**Import path:** `speedtronic.report`<br />
+**Purpose:** Offline run manifest and self-contained HTML report card..<br />
+**Lines:** 207
+
+**Imported modules:** `__future__.annotations`, `html`, `json`, `platform`, `subprocess`, `sys`, `datetime.datetime`, `datetime.timezone`, `pathlib.Path`, `typing.Any`, `..__version__`, `._io.atomic_write_text`
+
+#### Function `_git_commit` {#api-speedtronic-report-_git_commit}
+
+```python
+def _git_commit() -> str \| None
+```
+
+#### Function `_svg_loss_chart` {#api-speedtronic-report-_svg_loss_chart}
+
+```python
+def _svg_loss_chart(metrics: list[dict[str, Any]]) -> str
+```
+
+#### Function `_config_summary` {#api-speedtronic-report-_config_summary}
+
+```python
+def _config_summary(config: Any) -> dict[str, Any]
+```
+
+#### Function `write_run_report` {#api-speedtronic-report-write_run_report}
+
+```python
+def write_run_report(output_dir: str | Path, config: Any, trainer: Any, result: Any, *, checkpoint_path: str | None=None) -> dict[str, Path]
+```
+
+Write ``run_manifest.json`` and ``report.html`` without network access.
+
+**Module constants and aliases**
+
+| Kind | Symbol | Line |
+|---|---:|---:|
+| constant/alias | `__all__` | 207 |
+
+
 ### `src/speedtronic/runtime.py`
 
 **Import path:** `speedtronic.runtime`<br />
 **Purpose:** Composition helpers that turn one config into a runnable trainer..<br />
-**Lines:** 173
+**Lines:** 227
 
-**Imported modules:** `__future__.annotations`, `math`, `os`, `random`, `pathlib.Path`, `typing.Any`, `torch`, `.checkpoint.CheckpointManager`, `.config.SpeedtronicConfig`, `.data.build_dataloader`, `.distributed.DumbDiLoCoCoordinator`, `.optimizers.build_v2_optimizer`, `.precision.resolve_device`, `.precision.resolve_precision`, `.profiling.MetricLogger`, `.registry.build_model`, `.shapes.ShapeReport`, `.shapes.validate_startup_shapes`, `.trainer.Trainer`, `.trainer.TrainResult`
+**Imported modules:** `__future__.annotations`, `math`, `os`, `random`, `pathlib.Path`, `typing.Any`, `torch`, `._io.ensure_private_dir`, `.checkpoint.CheckpointManager`, `.config.SpeedtronicConfig`, `.data.build_dataloader`, `.distributed.DumbDiLoCoCoordinator`, `.optimizers.build_v2_optimizer`, `.precision.resolve_device`, `.precision.resolve_precision`, `.profiling.MetricLogger`, `.registry.build_model`, `.shapes.ShapeReport`, `.shapes.validate_startup_shapes`, `.trainer.Trainer`, `.trainer.TrainResult`
 
 #### Function `seed_everything` {#api-speedtronic-runtime-seed_everything}
 
@@ -2372,10 +3184,24 @@ Build the configured AdamW, hybrid Muon, or cautious optimizer.
 def build_scheduler(optimizer: torch.optim.Optimizer, config: SpeedtronicConfig) -> torch.optim.lr_scheduler.LambdaLR
 ```
 
+#### Function `resolve_run_path` {#api-speedtronic-runtime-resolve_run_path}
+
+```python
+def resolve_run_path(base: Path, value: str | os.PathLike[str]) -> Path
+```
+
+#### Function `build_hooks` {#api-speedtronic-runtime-build_hooks}
+
+```python
+def build_hooks(logging_config: Any, *, base_dir: str | Path | None=None) -> list[Any]
+```
+
+Instantiate configured tracker adapters; optional packages load lazily.
+
 #### Function `build_logger` {#api-speedtronic-runtime-build_logger}
 
 ```python
-def build_logger(config: SpeedtronicConfig) -> MetricLogger
+def build_logger(config: SpeedtronicConfig, *, base_dir: str | Path | None=None) -> MetricLogger
 ```
 
 #### Function `build_runtime` {#api-speedtronic-runtime-build_runtime}
@@ -2396,9 +3222,9 @@ def train_from_config(config: SpeedtronicConfig | dict[str, Any], *, resume: boo
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `run` | 160 |
-| constant/alias | `train` | 161 |
-| constant/alias | `__all__` | 164 |
+| constant/alias | `run` | 213 |
+| constant/alias | `train` | 214 |
+| constant/alias | `__all__` | 217 |
 
 
 ### `src/speedtronic/scheduling.py`
@@ -2512,11 +3338,44 @@ def as_dict(self) -> dict[str, Any]
 | constant/alias | `__all__` | 220 |
 
 
+### `src/speedtronic/schema.py`
+
+**Import path:** `speedtronic.schema`<br />
+**Purpose:** Generate a JSON Schema for Speedtronic configuration files..<br />
+**Lines:** 114
+
+**Imported modules:** `__future__.annotations`, `types`, `dataclasses.InitVar`, `dataclasses.is_dataclass`, `typing.Any`, `typing.Union`, `typing.get_args`, `typing.get_origin`, `typing.get_type_hints`, `.config._config_field_names`
+
+#### Function `_annotation_schema` {#api-speedtronic-schema-_annotation_schema}
+
+```python
+def _annotation_schema(annotation: Any, defs: dict[str, Any]) -> dict[str, Any]
+```
+
+#### Function `_dataclass_schema` {#api-speedtronic-schema-_dataclass_schema}
+
+```python
+def _dataclass_schema(cls: type[Any], defs: dict[str, Any]) -> dict[str, Any]
+```
+
+#### Function `config_json_schema` {#api-speedtronic-schema-config_json_schema}
+
+```python
+def config_json_schema() -> dict[str, Any]
+```
+
+**Module constants and aliases**
+
+| Kind | Symbol | Line |
+|---|---:|---:|
+| constant/alias | `__all__` | 114 |
+
+
 ### `src/speedtronic/shapes.py`
 
 **Import path:** `speedtronic.shapes`<br />
 **Purpose:** Startup shape-efficiency warnings for configured batches and model GEMMs..<br />
-**Lines:** 244
+**Lines:** 247
 
 **Imported modules:** `__future__.annotations`, `dataclasses.asdict`, `dataclasses.dataclass`, `dataclasses.field`, `typing.Any`, `typing.Mapping`, `torch`, `torch.nn`, `.precision.PrecisionPlan`
 
@@ -2613,7 +3472,82 @@ Inspect effective shapes and return non-fatal efficiency warnings.
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 238 |
+| constant/alias | `__all__` | 241 |
+
+
+### `src/speedtronic/skill/scripts/scaffold_config.py`
+
+**Import path:** `speedtronic.skill.scripts.scaffold_config`<br />
+**Purpose:** Write a starter Speedtronic configuration template..<br />
+**Lines:** 31
+
+**Imported modules:** `__future__.annotations`, `argparse`, `importlib.resources`, `pathlib.Path`
+
+#### Function `main` {#api-speedtronic-skill-scripts-scaffold_config-main}
+
+```python
+def main() -> int
+```
+
+
+### `src/speedtronic/skill/scripts/validate_config.py`
+
+**Import path:** `speedtronic.skill.scripts.validate_config`<br />
+**Purpose:** Validate a Speedtronic YAML/JSON configuration with strict types..<br />
+**Lines:** 46
+
+**Imported modules:** `__future__.annotations`, `argparse`, `json`, `sys`, `speedtronic.config.ConfigError`, `speedtronic.config.SpeedtronicConfig`
+
+#### Function `main` {#api-speedtronic-skill-scripts-validate_config-main}
+
+```python
+def main() -> int
+```
+
+
+### `src/speedtronic/skill_bundle.py`
+
+**Import path:** `speedtronic.skill_bundle`<br />
+**Purpose:** Install the bundled training-operator Agent Skill into a project..<br />
+**Lines:** 69
+
+**Imported modules:** `__future__.annotations`, `os`, `importlib.resources`, `pathlib.Path`, `typing.Any`, `.config.ConfigError`
+
+#### Function `_bundled_root` {#api-speedtronic-skill_bundle-_bundled_root}
+
+```python
+def _bundled_root() -> Any
+```
+
+#### Function `skill_path` {#api-speedtronic-skill_bundle-skill_path}
+
+```python
+def skill_path() -> str
+```
+
+#### Function `_copy_bundle` {#api-speedtronic-skill_bundle-_copy_bundle}
+
+```python
+def _copy_bundle(destination: Path, *, force: bool) -> None
+```
+
+#### Function `install_skill` {#api-speedtronic-skill_bundle-install_skill}
+
+```python
+def install_skill(*, target: str='both', directory: str='.', force: bool=False) -> list[Path]
+```
+
+#### Function `run_skill_command` {#api-speedtronic-skill_bundle-run_skill_command}
+
+```python
+def run_skill_command(args: Any) -> int
+```
+
+**Module constants and aliases**
+
+| Kind | Symbol | Line |
+|---|---:|---:|
+| constant/alias | `__all__` | 69 |
 
 
 ### `src/speedtronic/templates/__init__.py`
@@ -2627,9 +3561,9 @@ Inspect effective shapes and return non-fatal efficiency warnings.
 
 **Import path:** `speedtronic.trainer`<br />
 **Purpose:** Architecture-neutral training loop..<br />
-**Lines:** 554
+**Lines:** 766
 
-**Imported modules:** `__future__.annotations`, `time`, `dataclasses.dataclass`, `typing.Any`, `typing.Iterable`, `typing.Protocol`, `torch`, `torch.nn.functional`, `.checkpoint.CheckpointManager`, `.checkpoint.capture_rng_state`, `.checkpoint.restore_rng_state`, `.data.infinite_batches`, `.precision.PrecisionPlan`, `.precision.autocast_context`, `.precision.make_grad_scaler`, `.precision.resolve_precision`, `.profiling.MetricLogger`, `.scheduling.StageStreamScheduler`, `.shapes.ShapeReport`, `.shapes.validate_startup_shapes`
+**Imported modules:** `__future__.annotations`, `time`, `collections.deque`, `dataclasses.dataclass`, `pathlib.Path`, `typing.Any`, `typing.Iterable`, `typing.Protocol`, `torch`, `torch.nn.functional`, `.checkpoint.CheckpointManager`, `.checkpoint.capture_rng_state`, `.checkpoint.restore_rng_state`, `.data.infinite_batches`, `.precision.PrecisionPlan`, `.precision.autocast_context`, `.precision.make_grad_scaler`, `.precision.resolve_precision`, `.profiling.MetricLogger`, `.scheduling.StageStreamScheduler`, `.shapes.ShapeReport`, `.shapes.validate_startup_shapes`
 
 #### Class `SyncCoordinator` {#api-speedtronic-trainer-SyncCoordinator}
 
@@ -2677,12 +3611,16 @@ class TrainResult
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| field | `steps` | 34 |
-| field | `samples` | 35 |
-| field | `tokens` | 36 |
-| field | `final_loss` | 37 |
-| field | `elapsed_s` | 38 |
-| field | `metrics` | 39 |
+| field | `steps` | 36 |
+| field | `samples` | 37 |
+| field | `tokens` | 38 |
+| field | `final_loss` | 39 |
+| field | `elapsed_s` | 40 |
+| field | `metrics` | 41 |
+| field | `forward_time_s` | 42 |
+| field | `backward_optim_time_s` | 43 |
+| field | `sync_time_s` | 44 |
+| field | `checkpoint_time_s` | 45 |
 
 #### Class `Trainer` {#api-speedtronic-trainer-Trainer}
 
@@ -2739,6 +3677,18 @@ def _move_batch(self, batch: Any) -> Any
 def _batch_labels(batch: Any) -> torch.Tensor \| None
 ```
 
+##### Method `_label_token_count` {#api-speedtronic-trainer-Trainer-_label_token_count}
+
+```python
+def _label_token_count(batch: Any) -> int \| None
+```
+
+##### Method `_grads_are_finite` {#api-speedtronic-trainer-Trainer-_grads_are_finite}
+
+```python
+def _grads_are_finite(self) -> bool
+```
+
 ##### Method `_loss_from_logits` {#api-speedtronic-trainer-Trainer-_loss_from_logits}
 
 ```python
@@ -2781,6 +3731,12 @@ def _reset_inner_optimizer_if_needed(self) -> None
 def _checkpoint(self, *, force: bool=False) -> None
 ```
 
+##### Method `_warn_resume_config_mismatch` {#api-speedtronic-trainer-Trainer-_warn_resume_config_mismatch}
+
+```python
+def _warn_resume_config_mismatch(self, state: dict[str, Any]) -> None
+```
+
 ##### Method `resume` {#api-speedtronic-trainer-Trainer-resume}
 
 ```python
@@ -2803,7 +3759,13 @@ def _compiled_model(self) -> torch.nn.Module
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| class attribute | `train` | 530 |
+| class attribute | `train` | 717 |
+
+#### Function `_scrub_secrets` {#api-speedtronic-trainer-_scrub_secrets}
+
+```python
+def _scrub_secrets(value: Any) -> Any
+```
 
 #### Function `_checkpoint_config` {#api-speedtronic-trainer-_checkpoint_config}
 
@@ -2821,29 +3783,41 @@ class _AutoPrecision
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| class attribute | `mode` | 546 |
-| class attribute | `dtype` | 547 |
+| class attribute | `mode` | 758 |
+| class attribute | `dtype` | 759 |
 
 **Module constants and aliases**
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `TrainingEngine` | 550 |
-| constant/alias | `SpeedtronicTrainer` | 551 |
-| constant/alias | `__all__` | 554 |
+| constant/alias | `TrainingEngine` | 762 |
+| constant/alias | `SpeedtronicTrainer` | 763 |
+| constant/alias | `__all__` | 766 |
 
 
 ## Test modules
 
 Every test function defined by the repository is listed here.
 
+### `tests/conftest.py`
+
+_No top-level test functions found._
+
 ### `tests/test_config.py`
 
 - `test_config::test_config_yaml_aliases_and_accumulation`
 - `test_config::test_config_round_trip`
 - `test_config::test_unknown_keys_and_invalid_batch`
-- `test_config::test_distributed_role_inference`
+- `test_config::test_distributed_role_and_node_id_are_required`
 - `test_config::test_secret_can_be_redacted_for_serialization`
+- `test_config::test_explicit_scheduler_horizon_is_preserved_and_data_target_syncs`
+- `test_config::test_conflicting_run_alias_and_nested_value_are_rejected`
+- `test_config::test_default_output_dir_uses_run_name`
+- `test_config::test_dimension_fallbacks_are_rejected_early`
+
+### `tests/test_cuda_gpu.py`
+
+- `test_cuda_gpu::test_cuda_bf16_matmul_backward_step`
 
 ### `tests/test_distributed.py`
 
@@ -2862,23 +3836,57 @@ Every test function defined by the repository is listed here.
 - `test_hub::test_hub_rejects_model_file_outside_global_prefix`
 - `test_hub::test_master_rejects_non_finite_delta`
 - `test_hub::test_master_commits_after_publish_and_retries_cleanly`
+- `test_hub::test_hub_retry_uses_deterministic_backoff_and_skips_permanent_errors`
+- `test_hub::test_hub_transient_retry_exhaustion_raises_unavailable`
+- `test_hub::test_publish_uses_immutable_protocol_v3_metadata`
 
 ### `tests/test_model.py`
 
 - `test_model::test_reference_transformer_forward_and_loss`
 - `test_model::test_reference_transformer_weight_tying_and_checkpoint_hook`
 - `test_model::test_config_dimensions`
+- `test_model::test_tiny_d_ff_and_invalid_rope_base`
 
 ### `tests/test_precision_data.py`
 
 - `test_precision_data::test_cpu_precision_defaults_to_fp32`
 - `test_precision_data::test_streaming_text_dataset_and_tuple_collate`
+- `test_precision_data::test_text_dataset_shards_byte_ranges_across_workers`
+- `test_precision_data::test_dataloader_uses_seeded_generator_for_workers`
+- `test_precision_data::test_dataloader_shuffle_is_reproducible`
+- `test_precision_data::test_bf16_probe_is_cached`
+- `test_precision_data::test_iterable_dataset_shuffle_warns`
 
 ### `tests/test_security.py`
 
 - `test_security::test_safe_torch_load_rejects_pickle_payloads`
 - `test_security::test_latest_pointer_cannot_escape_checkpoint_directory`
+- `test_security::test_checkpoint_retention_and_pointer_edge_cases`
 - `test_security::test_checkpoint_round_trip_uses_safe_loader`
+- `test_security::test_output_paths_must_stay_within_output_dir`
+- `test_security::test_private_permissions_on_state_and_logs`
+- `test_security::test_runtime_resolves_outputs_under_output_dir`
+- `test_security::test_hub_remote_path_validation_and_cache_directory`
+- `test_security::test_checkpoint_config_scrubs_tokens_even_without_redact_keyword`
+
+### `tests/test_skill.py`
+
+- `test_skill::test_skill_bundle_is_current_and_links_valid`
+- `test_skill::test_cli_skill_install_and_helper_scripts`
+- `test_skill::test_resume_config_mismatch_warning`
+
+### `tests/test_tools.py`
+
+- `test_tools::test_cli_plan_doctor_schema_and_set`
+- `test_tools::test_cli_train_writes_summary_manifest_and_report`
+- `test_tools::test_cli_bench_reports_paired_runs`
+- `test_tools::test_cli_checkpoint_list_and_inspect`
+- `test_tools::test_csv_hook_and_hook_lifecycle`
+- `test_tools::test_runtime_builds_configured_csv_hook`
+- `test_tools::test_run_report_html_and_manifest`
+- `test_tools::test_precision_fallback_is_reported_in_plan`
+- `test_tools::test_pre_tokenized_memmap_dataset_and_config`
+- `test_tools::test_batched_newton_schulz_and_multi_matrix_muon`
 
 ### `tests/test_training.py`
 
@@ -2886,7 +3894,19 @@ Every test function defined by the repository is listed here.
 - `test_training::test_accumulation_scales_gradients_and_reports_mean_loss`
 - `test_training::test_repeated_fit_restarts_coordinator_lifecycle`
 - `test_training::test_trainer_rejects_unlabeled_raw_logits_as_loss`
+- `test_training::test_resume_skips_already_consumed_microbatches`
 - `test_training::test_runtime_builds_reference_model`
+- `test_training::test_resume_matches_uninterrupted_training`
+- `test_training::test_finite_check_skips_non_finite_loss_and_recovers`
+- `test_training::test_finite_check_skips_non_finite_gradient`
+- `test_training::test_token_weighted_accumulation_uses_valid_token_counts`
+
+### `tests/test_transports.py`
+
+- `test_transports::test_filesystem_transport_roundtrip`
+- `test_transports::test_s3_transport_roundtrip`
+- `test_transports::test_coordinator_selects_configured_transport`
+- `test_transports::test_unknown_transport_rejected`
 
 ### `tests/test_v2_distributed.py`
 
@@ -2899,6 +3919,10 @@ Every test function defined by the repository is listed here.
 - `test_v2_distributed::test_boundary_upload_precedes_global_candidate_install`
 - `test_v2_distributed::test_restart_does_not_duplicate_upload_while_old_worker_alive`
 - `test_v2_distributed::test_async_delta_failure_keeps_baseline_for_cumulative_retry`
+- `test_v2_distributed::test_poll_interval_uses_fake_clock_without_sleep`
+- `test_v2_distributed::test_candidate_install_is_deterministic_without_background_thread`
+- `test_v2_distributed::test_async_upload_failure_is_reported_in_events`
+- `test_v2_distributed::test_optional_delta_quantization_is_applied_before_upload`
 
 ### `tests/test_v2_optimizers.py`
 
@@ -2923,11 +3947,18 @@ Every test function defined by the repository is listed here.
 - `test_v2_optimizers::test_muon_rejects_non_matrix_parameters`
 - `test_v2_optimizers::test_muon_sparse_gradient_is_rejected`
 - `test_v2_optimizers::test_v2_muon_runtime_smoke`
+- `test_v2_optimizers::test_cautious_closure_gradients_are_visible_to_base_optimizer`
+- `test_v2_optimizers::test_cautious_native_adamw_keeps_standard_state_and_finite_updates`
+- `test_v2_optimizers::test_cautious_hybrid_muon_updates_both_branches`
+- `test_v2_optimizers::test_muon_validates_bounds_and_forwards_eps`
 
 ### `tests/test_v2_release.py`
 
 - `test_v2_release::test_version_is_synchronized`
 - `test_v2_release::test_cli_init_writes_bundled_template`
+- `test_v2_release::test_cli_version_and_stdin_validation`
+- `test_v2_release::test_cli_reports_invalid_yaml_without_traceback`
+- `test_v2_release::test_cli_validate_check_and_unknown_key_suggestion`
 - `test_v2_release::test_cli_validate_redacts_configured_token`
 - `test_v2_release::test_quoted_boolean_config_values_are_rejected`
 - `test_v2_release::test_v2_config_serializes_all_new_sections`
@@ -2942,6 +3973,8 @@ Every test function defined by the repository is listed here.
 - `test_v2_systems::test_causal_inferred_loss_uses_already_shifted_labels`
 - `test_v2_systems::test_out_of_order_scheduler_degrades_to_noop_on_cpu`
 - `test_v2_systems::test_out_of_order_config_runs_without_changing_cpu_path`
+- `test_v2_systems::test_metric_logger_tees_console_and_file_and_filters_before_memory`
+- `test_v2_systems::test_metric_history_is_bounded_and_shape_warning_text_has_no_none`
 
 ## Shipped configurations and examples
 

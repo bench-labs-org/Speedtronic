@@ -2,40 +2,37 @@
 
 ## Checkpoints and RNG
 
-_Atomic checkpoint files, pointer discovery, retention, trainer state schema, RNG capture, and resume limitations._
+_Private atomic checkpoint files, safe loading, pointer discovery, retention, persisted data progress, RNG capture, and resume behavior._
 ### `CheckpointError`
 
-A `RuntimeError` subclass used when a loaded artifact is not a state dictionary or no checkpoint exists for copying.
+A `RuntimeError` subclass used when a loaded artifact is not a state dictionary or
+no checkpoint exists for copying.
 
-### Atomic helpers
+### Safe loading helpers
+
+`safe_torch_load(path, map_location="cpu")` calls
+`torch.load(..., weights_only=True)` and wraps failures in `CheckpointError`.
+Speedtronic requires PyTorch >= 2.6 so checkpoints, serialized datasets, and
+master state cannot execute arbitrary pickle payloads.
 
 #### `atomic_torch_save(state, path)`
 
-1. Creates parent directories.
-2. Writes to `.<name>.tmp-<pid>`.
-3. Calls `torch.save`.
-4. Replaces the destination with `os.replace`.
-5. Removes a leftover temporary file in `finally`.
-
-The rename is atomic on one filesystem, but files and parent directories are not explicitly `fsync`-ed for power-loss durability.
+Creates owner-only parent directories (`0700`), writes through an exclusive
+`mkstemp` temp file with mode `0600`, calls `torch.save` to that file, fsyncs,
+and atomically replaces the destination. Leftover temps are removed.
 
 #### `atomic_json_dump(value, path)`
 
-Writes indented JSON to a unique PID/random temporary path, calls `os.replace`, and removes the temporary file in `finally`.
+Same private atomic write path for indented JSON.
 
 ### `CheckpointManager`
 
 ```python
-CheckpointManager(
-    directory,
-    *,
-    every_steps=500,
-    keep_last=3,
-    enabled=True,
-)
+CheckpointManager(directory, *, every_steps=500, keep_last=3, enabled=True)
 ```
 
-Requires a positive interval even if disabled.
+Requires a positive interval and a positive `keep_last` (or `None`) even if
+disabled.
 
 #### File layout
 
@@ -47,41 +44,25 @@ Requires a positive interval even if disabled.
 └── ...
 ```
 
-`latest.json`:
+`latest.json`: `{"step": 4, "file": "step_000000000004.pt"}`.
 
-```json
-{"step": 4, "file": "step_000000000004.pt"}
-```
+#### Methods
 
-#### `should_save(step)`
-
-True when enabled, step is positive, and `step % every_steps == 0`.
-
-#### `path_for(step)`
-
-Returns a 12-digit filename: `step_<step:012d>.pt`.
-
-#### `save(step, state)`
-
-Directly writes the checkpoint, updates `latest.json`, and prunes. It does not itself check `enabled` or `should_save`; the trainer performs those checks.
-
-#### `latest_path()`
-
-If `latest.json` exists and points to an existing path, it trusts that pointer. Otherwise it scans and sorts `step_<digits>.pt` files and returns the highest step.
-
-A process crash after writing a checkpoint but before updating the pointer can leave the pointer behind a higher valid file.
-
-#### `load_latest()`
-
-Loads the selected file to CPU with safe `weights_only=True` loading, then verifies that the result is a dictionary. It does not try an older checkpoint if the newest is corrupt. The latest pointer must name a `step_<digits>.pt` file inside the checkpoint directory; otherwise it falls back to the highest matching file.
-
-#### `prune()`
-
-Deletes old `step_*.pt` files to retain `keep_last`. `None` retains all files.
-
-#### `copy_to(destination)`
-
-Copies the file selected by `latest_path()`. It raises `CheckpointError` when none exists.
+- `should_save(step)`: true when enabled, step > 0, and divisible by interval.
+- `path_for(step)`: `step_<step:012d>.pt`.
+- `save(step, state)`: atomically writes the checkpoint and updated pointer, then
+  prunes. The trainer performs interval/enabled scheduling.
+- `latest_path()`: validates `latest.json` filenames against
+  `step_<digits>.pt` and confines resolution to the checkpoint directory. It
+  chooses the highest valid `step_<digits>.pt` file, so a stale pointer cannot
+  beat a newer valid checkpoint and an invalid/traversal pointer is ignored.
+- `load_latest()`: iterates candidate checkpoint files from newest to oldest with
+  `weights_only=True`, falling back to older valid checkpoints when the newest
+  file is corrupt; raises only if no candidate can be loaded.
+- `prune()`: deletes old `step_*.pt` files to retain `keep_last`; `None` retains
+  all files.
+- `copy_to(destination)`: copies the selected checkpoint; raises
+  `CheckpointError` when unavailable.
 
 ### Trainer checkpoint schema
 
@@ -94,7 +75,11 @@ Copies the file selected by `latest_path()`. It raises `CheckpointError` when no
     "step": int,
     "samples": int,
     "tokens": int,
-    "config": redacted_config_or_none,
+    "data_progress": {
+        "micro_batches": int,
+        "accumulation_steps": int,
+    },
+    "config": scrubbed_config_or_none,
     "rng": capture_rng_state(),
     "coordinator": coordinator_state_or_none,
     "precision": {
@@ -105,71 +90,77 @@ Copies the file selected by `latest_path()`. It raises `CheckpointError` when no
 }
 ```
 
-The stored config and precision plan are informational. Resume does not verify compatibility or reconstruct the current plan from them.
+The saved config is scrubbed of tokens/secrets (legacy objects without
+`redact_secrets` are recursively scrubbed). On resume, differences in
+`optimizer`, `precision`, or `model` config sections log a warning and emit
+`resume_config_mismatch`.
+
+### Persisted data progress
+
+Each optimizer step persists the cumulative microbatch count consumed. On
+resume, `Trainer.fit()` rewinds the DataLoader generator to its captured initial
+state and skips already-consumed microbatches before training continues. This
+makes repeated runs with the same config consume the same next batches for both
+sequential and shuffled map-style loaders.
 
 ### RNG capture
 
-`capture_rng_state()` records:
-
-- Python `random` state;
-- NumPy state when available;
-- PyTorch CPU RNG state;
-- all CUDA RNG states when CUDA is available.
-
-MPS RNG is not captured. DataLoader generators and persistent worker RNG state are also not captured.
+`capture_rng_state()` records Python `random`, NumPy when available, PyTorch CPU
+RNG state, and all CUDA RNG states when CUDA is available. MPS RNG is not
+captured. DataLoader shuffle generator state is handled through the initial
+generator snapshot used by the trainer for deterministic replay.
 
 ### Restore behavior
 
-`restore_rng_state()` independently attempts each state restore and ignores individual exceptions.
-
-`Trainer.resume()` loads model, optimizer, scheduler, counters, and RNG immediately. Scaler and coordinator states are deferred:
-
-- scaler state is restored after `fit()` creates the scaler;
-- coordinator state is applied after `start()` contacts or reconciles the Hub.
+`restore_rng_state()` independently attempts each state restore and ignores
+individual failures. `Trainer.resume()` loads model, optimizer, scheduler,
+counters, and data progress immediately. Scaler and coordinator states are
+deferred until `fit()` creates the scaler / `start()` reconciles the coordinator.
 
 ### Exact resume granularity
 
-A checkpoint does not include:
-
-- DataLoader iterator position;
-- sampler state;
-- epoch position;
-- persistent worker state;
-- arbitrary callback state;
-- model train/eval mode.
-
-Finite loaders restart iteration. `shuffle=False` can therefore repeat the beginning of a dataset after resume. RNG restoration does not recreate data-loader position.
+A checkpoint does not include arbitrary callback state, model train/eval mode, or
+persistent worker internal state. DataLoader position is restored by skipping
+microbatches against the seeded initial generator; custom stateful
+IterableDatasets remain responsible for their own reproducibility.
 
 ### Final-step behavior
 
-The trainer checkpoints at exact intervals and forces one final checkpoint after a successful fit if the final step falls off interval. A run ending at step 3 with `every_steps=2` keeps both the step-2 and step-3 checkpoints. A crash before the final save still resumes from the latest interval checkpoint.
+The trainer checkpoints at interval boundaries and forces one final checkpoint
+after a successful fit when the final step falls off interval. A crash before
+the final save resumes from the latest interval checkpoint.
 
 ### Coordinator state
 
-When distributed mode is active, the checkpoint embeds coordinator state. For DumbDiLoCo this includes local/global counters, baseline, one recoverable pending upload, and the complete master outer state when present.
+DumbDiLoCo checkpoints include local/global counters, baseline, one recoverable
+`pending_upload` (step, base outer step, generation, delta, target state), and
+master outer state when present. Threads, queues, and locks are never
+serialized.
 
-The checkpoint can therefore become large: it may contain the model, optimizer, baseline, global model, and momentum.
+### CLI inspection
 
-### v2 pending uploads
+```bash
+speedtronic checkpoint list --directory runs/demo/checkpoints
+speedtronic checkpoint inspect runs/demo/checkpoints/step_000000000020.pt
+```
 
-DumbDiLoCo checkpoints can include one immutable `pending_upload` job with its
-step, base outer step, baseline generation, delta, and target snapshot. This
-makes an in-flight boundary recoverable and bounded to one model-sized CPU
-copy. Threads, queues, and locks are never serialized. See the
-[DumbDiLoCo coordinator](distributed.md).
+Both use safe loading and print JSON metadata without printing secrets.
 
-### Security
+### Security and permissions
 
-Local checkpoints, master `outer_state.pt`, and `data.dataset` files are loaded with `torch.load(..., weights_only=True)`, so arbitrary pickle payloads are rejected. Files must still be treated as untrusted for resource-exhaustion reasons: a huge tensor or malformed structure can consume memory. `data.dataset` can contain only tensors and primitive containers; custom Dataset classes must be passed as Python objects. `latest.json` filenames are restricted to `step_<digits>.pt` inside the checkpoint directory.
+Local checkpoints, master `outer_state.pt`, and `data.dataset` use
+`weights_only=True`. Directories/files are created owner-only (`0700`/`0600`).
+Files still require care against resource-exhaustion attacks (huge tensors).
+`latest.json` paths are pattern-validated and confined to the checkpoint
+directory, and temp files use exclusive random names.
 
 ### Operational recommendations
 
 - Use short checkpoint intervals for expensive runs.
 - Treat `max_steps` as absolute and retain a stable output directory.
 - Copy important checkpoints outside the pruned directory.
-- Protect `.pt` files with filesystem permissions.
-- Do not use untrusted serialized datasets or state directories.
-- Expect approximate rather than exact DataLoader replay.
+- Keep private permissions and avoid untrusted serialized datasets/state.
+- Use `checkpoint inspect` to verify step/config before resuming.
 
 See [Checkpoint and Resume](checkpoints.md) and [Security and Limitations](security-and-limitations.md).
 
@@ -235,8 +226,9 @@ checkpoint:
 | Coordinator | Deferred | Loaded after coordinator `start()` |
 | Python/NumPy/Torch RNG | Yes | Best effort per subsystem |
 | CUDA RNG | Yes when present | Best effort |
-| DataLoader position | No | Iterator restarts |
-| Epoch/sampler state | No | Not stored |
+| Data progress | Yes | Persisted microbatch count; trainer skips consumed batches against seeded initial generator |
+| DataLoader shuffle generator | Deferred | Rewound to initial seeded state at fit start |
+| Persistent worker state | No | Custom stateful streams need own replay |
 | Model train/eval mode | No | Module state remains as constructed |
 
 ### Absolute target behavior
@@ -273,7 +265,8 @@ speedtronic train \
   --resume
 ```
 
-The CLI updates both `run.max_steps` and `scheduler.max_steps` for each invocation.
+The CLI updates `run.max_steps`, `scheduler.max_steps`, and clears
+`data.max_steps` for that invocation.
 
 ### Final-step checkpoint
 
@@ -287,14 +280,19 @@ Saving happens at multiples of `every_steps`, and the trainer forces one final c
 
 ### Pointer behavior
 
-`latest.json` points to a checkpoint file. If the pointer is missing or invalid, the manager scans filenames and chooses the highest step.
+`latest.json` points to a checkpoint file. The loader validates that the pointer
+names `step_<digits>.pt` inside the checkpoint directory, ignores invalid/stale
+pointers, and selects the highest valid step. If the newest file is corrupt or
+unloadable, loading falls back to the next older valid checkpoint.
 
 Crash windows and limitations:
 
-- a higher checkpoint can exist while the pointer is stale;
-- a valid pointer to a corrupt file does not fall back to an older one;
-- atomic rename does not guarantee power-loss durability without `fsync`;
-- temporary and data-file operations assume a local filesystem supporting atomic replacement.
+- a higher valid checkpoint always wins over a stale pointer (and is discovered
+  by directory scan);
+- writes use exclusive private temp files, fsync, and atomic replacement
+  (`0600` files, `0700` directories);
+- temporary and data-file operations assume a local filesystem supporting atomic
+  replacement.
 
 ### Retention
 
@@ -317,7 +315,9 @@ print(state.keys())
 print(state["step"], state["samples"], state["tokens"])
 ```
 
-`weights_only=True` rejects arbitrary pickle objects. Malformed or huge tensors can still exhaust resources, so only inspect files you trust.
+`weights_only=True` rejects arbitrary pickle objects. Malformed or huge tensors can still exhaust resources, so only inspect files you trust. The CLI
+`speedtronic checkpoint inspect PATH` and `checkpoint list --directory DIR`
+provide safe JSON summaries without inspecting arbitrary pickle objects.
 
 ### Distributed checkpoints
 
@@ -334,11 +334,18 @@ This duplicates large tensors and increases checkpoint size and memory pressure.
 
 ### Resume limitations
 
-- DataLoader position is not exact.
-- Optimizer updates skipped by a GradScaler overflow emit `optimizer_step_skipped` and do not increment the global step, scheduler, or coordinator boundary.
-- Prepared coordinator state is applied before any remote refresh, and a worker resume checks for a newer global before starting local work.
-- A worker restart can restore one bounded pending upload, but not every uncommitted local optimizer step.
-- Current config/model compatibility is not validated.
+- Data position is restored by skipping persisted microbatch counts against a
+  deterministic seeded generator; custom stateful IterableDatasets/persistent
+  worker internals may still differ.
+- Optimizer updates skipped by GradScaler overflow or `finite_check` emit
+  `optimizer_step_skipped` and do not increment the global step, scheduler, or
+  coordinator boundary.
+- Prepared coordinator state is applied before any remote refresh, and a worker
+  resume checks for a newer global before starting local work.
+- A worker restart can restore one bounded pending upload, but not every
+  uncommitted local optimizer step.
+- Resume warns (`resume_config_mismatch`) when optimizer, precision, or model
+  config differs; it does not migrate incompatible tensor state.
 
 ### Recovery checklist
 

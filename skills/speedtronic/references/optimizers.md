@@ -63,9 +63,12 @@ AdamW.
 ### Newton–Schulz
 
 `newton_schulz(matrix, steps=5, eps=1e-7)` uses the quintic iteration with
-coefficients `(3.4445, -4.7750, 2.0315)` in pure PyTorch. Tall matrices are
-transposed internally, normalized, iterated, and transposed back. Zero
-matrices remain finite.
+coefficients `(3.4445, -4.7750, 2.0315)` in pure PyTorch. It accepts 2-D or
+batched `(..., rows, cols)` matrices, transposes tall matrices internally,
+normalizes over the last two dimensions, and transposes back. Zero matrices
+remain finite. `Muon` groups parameters of equal shape and calls it once per
+shape batch; optional `optimizer.compile_newton_schulz: true` wraps it with
+`torch.compile` and falls back on error.
 
 There is no SVD, Triton kernel, custom CUDA extension, or hardware-specific
 dependency.
@@ -104,22 +107,25 @@ it is not a guaranteed free lunch.
 
 ### Cautious updates
 
-With `cautious: true`, Speedtronic snapshots parameters, lets the base
-optimizer compute its update with fused weight decay disabled, and keeps
-entries whose update direction aligns with the current gradient:
+With `cautious: true`, Speedtronic applies the canonical cautious formula:
+entries whose update direction aligns with the current gradient are rescaled to
+preserve update magnitude, and decoupled weight decay is applied unconditionally
+outside the mask:
 
 ```text
-mask = (observed_update · gradient > 0)
+mask = (update · gradient > 0)
 scale = mask / mask.mean().clamp(min=1e-3)
 decayed_old = old · (1 - learning_rate · weight_decay)
-parameter = decayed_old - observed_update · scale
+parameter = decayed_old - update · scale
 ```
 
-This follows the canonical cautious formula: active entries are rescaled to
-preserve update magnitude, and decoupled weight decay is applied
-unconditionally outside the mask. The wrapper adds no mask history to the
-checkpoint. It snapshots only parameters that have gradients and delegates
-zero-grad and state operations to the base optimizer.
+AdamW, Muon, and the hybrid optimizer use native cautious update loops that
+avoid full-parameter snapshots (and preserve standard AdamW state keys/FP32
+momentum). `CautiousOptimizer(arbitrary_base)` remains available for third-party
+optimizers; it snapshots parameters that have gradients, runs the base update
+with weight decay disabled, then applies the mask/decay. Closures execute once
+before gradients are captured/snapshots are taken. Cautious mode adds no mask
+history to checkpoints.
 
 ### Scheduler and checkpoint behavior
 
@@ -128,19 +134,19 @@ existing `LambdaLR` updates both learning rates. Its state dictionary contains
 ordinary Adam moments and Muon momentum buffers. Clearing inner optimizer state
 after a distributed sync clears both branches.
 
-Cautious is a facade over the base optimizer and delegates its state,
-zero-grad, and checkpoint operations.
+`CautiousOptimizer` delegates state/zero-grad/checkpoint operations to its base
+optimizer; native cautious AdamW/hybrid paths use the standard state schema.
 
 ### CPU/CUDA/MPS behavior
 
 Muon and Muon+ are pure PyTorch and work on all three devices. Fused AdamW is
-only attempted for CUDA and can silently fall back to ordinary AdamW. Cautious
-wrapping disables the fused path so the observed update is available for
-masking.
+only attempted for CUDA and falls back to ordinary AdamW if unavailable. Native
+cautious updates use explicit masked loops rather than fused AdamW.
 
 ### Evidence
 
-The v2 test suite covers routing, tied weights, zero/rectangular Newton–Schulz
-matrices, Muon+ normalization, hybrid stepping, cautious wrapping, sparse
-rejection, scheduler updates, and CPU runtime smoke training. CUDA fused and
-stream paths remain hardware-dependent and are documented separately.
+Tests cover routing, tied weights, batched/zero/rectangular Newton–Schulz,
+Muon+ normalization, hybrid stepping, separate LRs, native cautious AdamW/Muon
+updates, generic closure handling, sparse rejection, FP32 momentum reload,
+bounds/epsilon validation, and CPU runtime smoke training. CUDA fused/compiled
+paths remain hardware-dependent.

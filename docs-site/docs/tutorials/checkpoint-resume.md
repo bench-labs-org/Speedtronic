@@ -63,8 +63,9 @@ checkpoint:
 | Coordinator | Deferred | Loaded after coordinator `start()` |
 | Python/NumPy/Torch RNG | Yes | Best effort per subsystem |
 | CUDA RNG | Yes when present | Best effort |
-| DataLoader position | No | Iterator restarts |
-| Epoch/sampler state | No | Not stored |
+| Data progress | Yes | Persisted microbatch count; trainer skips consumed batches against seeded initial generator |
+| DataLoader shuffle generator | Deferred | Rewound to initial seeded state at fit start |
+| Persistent worker state | No | Custom stateful streams need own replay |
 | Model train/eval mode | No | Module state remains as constructed |
 
 ## Absolute target behavior
@@ -101,7 +102,8 @@ speedtronic train \
   --resume
 ```
 
-The CLI updates both `run.max_steps` and `scheduler.max_steps` for each invocation.
+The CLI updates `run.max_steps`, `scheduler.max_steps`, and clears
+`data.max_steps` for that invocation.
 
 ## Final-step checkpoint
 
@@ -115,14 +117,19 @@ Saving happens at multiples of `every_steps`, and the trainer forces one final c
 
 ## Pointer behavior
 
-`latest.json` points to a checkpoint file. If the pointer is missing or invalid, the manager scans filenames and chooses the highest step.
+`latest.json` points to a checkpoint file. The loader validates that the pointer
+names `step_<digits>.pt` inside the checkpoint directory, ignores invalid/stale
+pointers, and selects the highest valid step. If the newest file is corrupt or
+unloadable, loading falls back to the next older valid checkpoint.
 
 Crash windows and limitations:
 
-- a higher checkpoint can exist while the pointer is stale;
-- a valid pointer to a corrupt file does not fall back to an older one;
-- atomic rename does not guarantee power-loss durability without `fsync`;
-- temporary and data-file operations assume a local filesystem supporting atomic replacement.
+- a higher valid checkpoint always wins over a stale pointer (and is discovered
+  by directory scan);
+- writes use exclusive private temp files, fsync, and atomic replacement
+  (`0600` files, `0700` directories);
+- temporary and data-file operations assume a local filesystem supporting atomic
+  replacement.
 
 ## Retention
 
@@ -145,7 +152,9 @@ print(state.keys())
 print(state["step"], state["samples"], state["tokens"])
 ```
 
-`weights_only=True` rejects arbitrary pickle objects. Malformed or huge tensors can still exhaust resources, so only inspect files you trust.
+`weights_only=True` rejects arbitrary pickle objects. Malformed or huge tensors can still exhaust resources, so only inspect files you trust. The CLI
+`speedtronic checkpoint inspect PATH` and `checkpoint list --directory DIR`
+provide safe JSON summaries without inspecting arbitrary pickle objects.
 
 ## Distributed checkpoints
 
@@ -162,11 +171,18 @@ This duplicates large tensors and increases checkpoint size and memory pressure.
 
 ## Resume limitations
 
-- DataLoader position is not exact.
-- Optimizer updates skipped by a GradScaler overflow emit `optimizer_step_skipped` and do not increment the global step, scheduler, or coordinator boundary.
-- Prepared coordinator state is applied before any remote refresh, and a worker resume checks for a newer global before starting local work.
-- A worker restart can restore one bounded pending upload, but not every uncommitted local optimizer step.
-- Current config/model compatibility is not validated.
+- Data position is restored by skipping persisted microbatch counts against a
+  deterministic seeded generator; custom stateful IterableDatasets/persistent
+  worker internals may still differ.
+- Optimizer updates skipped by GradScaler overflow or `finite_check` emit
+  `optimizer_step_skipped` and do not increment the global step, scheduler, or
+  coordinator boundary.
+- Prepared coordinator state is applied before any remote refresh, and a worker
+  resume checks for a newer global before starting local work.
+- A worker restart can restore one bounded pending upload, but not every
+  uncommitted local optimizer step.
+- Resume warns (`resume_config_mismatch`) when optimizer, precision, or model
+  config differs; it does not migrate incompatible tensor state.
 
 ## Recovery checklist
 

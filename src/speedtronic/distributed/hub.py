@@ -52,13 +52,20 @@ class GlobalMetadata:
     outer_step: int
     updated_at: str
     model_file: str = "global/latest.safetensors"
+    protocol_version: int = 3
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "GlobalMetadata":
+        protocol_version = int(value.get("protocol_version", 2))
+        if protocol_version not in {2, 3}:
+            raise HubError(
+                f"unsupported DumbDiLoCo protocol_version {protocol_version}; expected 2 or 3"
+            )
         return cls(
             outer_step=int(value.get("outer_step", value.get("step", 0))),
             updated_at=str(value.get("updated_at", "")),
             model_file=str(value.get("model_file", "global/latest.safetensors")),
+            protocol_version=protocol_version,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -66,6 +73,7 @@ class GlobalMetadata:
             "outer_step": self.outer_step,
             "updated_at": self.updated_at,
             "model_file": self.model_file,
+            "protocol_version": self.protocol_version,
         }
 
 
@@ -94,7 +102,7 @@ def _safe_remote_path(remote_path: str) -> str:
 
 def _check_global_model_file(remote_path: str) -> None:
     normalized = _safe_remote_path(remote_path)
-    if not normalized.startswith("global/") or not normalized.endswith(".safetensors"):
+    if not re.fullmatch(r"global/(?:latest|step_\d+)\.safetensors", normalized):
         raise HubError(f"global metadata points outside allowed model files: {remote_path!r}")
 
 
@@ -129,7 +137,7 @@ class HubClient:
         self.retry_attempts = retry_attempts
         self.sleeper = sleeper
         self._api = api
-        self._hf_hub_download = None
+        self._hf_hub_download: Any | None = None
 
     def _cache_path(self, *parts: str) -> Path:
         candidate = self.cache_dir.joinpath(*parts).resolve()
@@ -364,8 +372,8 @@ class HubClient:
         metadata_extra: dict[str, str] | None = None,
     ) -> GlobalMetadata:
         work_dir = ensure_private_dir(work_dir or self.cache_dir / "outgoing")
-        remote_model = "global/latest.safetensors"
-        local_model = work_dir / "latest.safetensors"
+        remote_model = f"global/step_{int(outer_step):012d}.safetensors"
+        local_model = work_dir / f"step_{int(outer_step):012d}.safetensors"
         save_safetensors(state, local_model)
         # Weights must exist before the metadata that advertises them.  A failed
         # metadata upload is safe: the next publication retries and overwrites.

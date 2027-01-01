@@ -53,6 +53,23 @@ class SyntheticTokenDataset(Dataset[dict[str, torch.Tensor]]):
         self.block_size = block_size
         self.vocab_size = vocab_size
         self.generator = torch.Generator().manual_seed(seed)
+        # Small synthetic datasets benefit from materializing once, avoiding a
+        # generator allocation plus RNG call on every item/epoch.
+        self._cached_tokens: torch.Tensor | None = None
+        total_tokens = num_samples * (block_size + 1)
+        if total_tokens <= 1_000_000:
+            rows = []
+            for index in range(num_samples):
+                generator = torch.Generator().manual_seed(seed + index)
+                rows.append(
+                    torch.randint(
+                        self.vocab_size,
+                        (self.block_size + 1,),
+                        generator=generator,
+                        dtype=torch.long,
+                    )
+                )
+            self._cached_tokens = torch.stack(rows)
 
     def __len__(self) -> int:
         return self.num_samples
@@ -62,6 +79,9 @@ class SyntheticTokenDataset(Dataset[dict[str, torch.Tensor]]):
             index += self.num_samples
         if not 0 <= index < self.num_samples:
             raise IndexError(index)
+        if self._cached_tokens is not None:
+            tokens = self._cached_tokens[index]
+            return {"input_ids": tokens[:-1], "labels": tokens[1:]}
         # Generator state is deterministic per item and avoids storing a large
         # token tensor in memory.
         generator = torch.Generator().manual_seed(self.generator.initial_seed() + index)
@@ -153,14 +173,70 @@ class TextFileTokenDataset(IterableDataset[dict[str, torch.Tensor]]):
         if len(carry) >= 2:
             # Keep a short final block; collate_causal pads it and marks the
             # padded positions as ignored rather than training on fake tokens.
-            block = torch.tensor(carry, dtype=torch.long)
-            yield {"input_ids": block[:-1], "labels": block[1:]}
+            final_tensor = torch.tensor(carry, dtype=torch.long)
+            yield {"input_ids": final_tensor[:-1], "labels": final_tensor[1:]}
+
+
+class PreTokenizedMemmapDataset(Dataset[dict[str, torch.Tensor]]):
+    """Memory-mapped pre-tokenized token IDs with O(1) random access."""
+
+    def __init__(
+        self,
+        path: str | Path,
+        block_size: int,
+        *,
+        dtype: str = "uint32",
+    ) -> None:
+        import numpy as np
+
+        self.path = Path(path)
+        self.block_size = int(block_size)
+        if self.block_size <= 0:
+            raise ValueError("block_size must be positive")
+        dtype_map = {
+            "uint16": np.uint16,
+            "uint32": np.uint32,
+            "int32": np.int32,
+            "int64": np.int64,
+        }
+        if dtype not in dtype_map:
+            raise ValueError(f"unsupported token_memmap dtype: {dtype}")
+        self.dtype = dtype
+        if not self.path.is_file():
+            raise FileNotFoundError(self.path)
+        self._tokens = np.memmap(self.path, dtype=dtype_map[dtype], mode="r")
+        self._block = self.block_size + 1
+        self.num_samples = int(len(self._tokens) // self._block)
+        if self.num_samples <= 0:
+            raise ValueError(
+                f"{self.path} has {len(self._tokens)} tokens, fewer than one block of {self._block}"
+            )
+
+    def __len__(self) -> int:
+        return self.num_samples
+
+    def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
+        if index < 0:
+            index += self.num_samples
+        if not 0 <= index < self.num_samples:
+            raise IndexError(index)
+        start = index * self._block
+        values = torch.from_numpy(
+            self._tokens[start : start + self._block].astype("int64", copy=False)
+        )
+        return {"input_ids": values[:-1], "labels": values[1:]}
 
 
 def collate_causal(batch: list[dict[str, torch.Tensor]]) -> dict[str, torch.Tensor]:
     if not batch:
         raise ValueError("cannot collate an empty batch")
-    max_len = max(item["input_ids"].numel() for item in batch)
+    lengths = [item["input_ids"].numel() for item in batch]
+    max_len = max(lengths)
+    if all(length == max_len for length in lengths):
+        return {
+            "input_ids": torch.stack([item["input_ids"] for item in batch]),
+            "labels": torch.stack([item["labels"] for item in batch]),
+        }
     input_ids = torch.full((len(batch), max_len), 0, dtype=torch.long)
     labels = torch.full((len(batch), max_len), -100, dtype=torch.long)
     has_padding = any(item["input_ids"].numel() != max_len for item in batch)
@@ -188,7 +264,7 @@ def collate_batch(batch: list[Any]) -> Any:
         width = min(len(item) for item in batch)
         if any(len(item) != width for item in batch):
             raise ValueError("tuple dataset items must have the same number of fields")
-        columns = []
+        columns: list[Any] = []
         for index in range(width):
             values = [item[index] for item in batch]
             if isinstance(values[0], torch.Tensor):
@@ -239,8 +315,12 @@ def build_dataloader(
     vocab_size = int(vocab_size or getattr(config, "vocab_size", None) or 512)
     if dataset is None:
         text_path = getattr(config, "text_path", None)
+        memmap_path = getattr(config, "token_memmap_path", None)
         dataset_spec = getattr(config, "dataset", None)
-        if text_path:
+        memmap_dtype = getattr(config, "token_memmap_dtype", "uint32")
+        if memmap_path:
+            dataset = PreTokenizedMemmapDataset(memmap_path, block_size, dtype=memmap_dtype)
+        elif text_path:
             dataset = TextFileTokenDataset(text_path, block_size, tokenizer, vocab_size)
         elif isinstance(dataset_spec, (Dataset, IterableDataset)):
             dataset = dataset_spec
@@ -305,6 +385,7 @@ def build_dataloader(
 
 __all__ = [
     "CharTokenizer",
+    "PreTokenizedMemmapDataset",
     "SyntheticTokenDataset",
     "TextFileTokenDataset",
     "build_dataloader",

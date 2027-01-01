@@ -64,7 +64,7 @@ class DumbDiLoCoCoordinator:
         hub: Any | None = None,
         state_dir: str | Path | None = None,
         cache_dir: str | Path | None = None,
-        logger: logging.Logger | None = None,
+        logger: Any | None = None,
     ) -> None:
         if isinstance(config, dict):
             from ..config import SpeedtronicConfig
@@ -126,6 +126,7 @@ class DumbDiLoCoCoordinator:
         self._pending_delta_step: int | None = None
         self.async_delta_upload = bool(getattr(config, "async_delta_upload", True))
         self.async_global_poll = bool(getattr(config, "async_global_poll", True))
+        self.delta_quantization = str(getattr(config, "delta_quantization", "none")).lower()
         self.delta_upload_queue_size = int(getattr(config, "delta_upload_queue_size", 1))
         self.delta_upload_shutdown_timeout = float(
             getattr(config, "delta_upload_shutdown_timeout", 5.0)
@@ -506,6 +507,15 @@ class DumbDiLoCoCoordinator:
             self.logger.warning("global poll failed: %s", exc)
             return False
 
+    def _encode_delta(self, delta: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        if self.delta_quantization == "none":
+            return delta
+        dtype = torch.float16 if self.delta_quantization == "fp16" else torch.bfloat16
+        return {
+            key: value.to(dtype=dtype) if value.is_floating_point() else value
+            for key, value in delta.items()
+        }
+
     def _upload_delta_sync(self, step: int) -> bool:
         current = cpu_state_dict(self.model.state_dict())
         with self._lock:
@@ -520,6 +530,7 @@ class DumbDiLoCoCoordinator:
         except Exception as exc:
             self.logger.error("cannot compute pseudo-gradient at step %s: %s", step, exc)
             return False
+        delta = self._encode_delta(delta)
         try:
             self.hub.upload_delta(
                 delta,
@@ -527,7 +538,10 @@ class DumbDiLoCoCoordinator:
                 local_step=step,
                 base_outer_step=base_outer_step,
                 work_dir=self.state_dir / "outgoing",
-                metadata={"algorithm": "dumb_diloco"},
+                metadata={
+                    "algorithm": "dumb_diloco",
+                    "delta_quantization": self.delta_quantization,
+                },
             )
         except Exception as exc:
             self.logger.warning("delta upload failed at step %s: %s", step, exc)
@@ -564,6 +578,7 @@ class DumbDiLoCoCoordinator:
         except Exception as exc:
             self.logger.error("cannot compute pseudo-gradient at step %s: %s", step, exc)
             return False
+        delta = self._encode_delta(delta)
         with self._lock:
             if self._upload_busy or self._pending_upload is not None:
                 self._last_skipped_step = step
@@ -614,7 +629,10 @@ class DumbDiLoCoCoordinator:
                     local_step=job.step,
                     base_outer_step=job.base_outer_step,
                     work_dir=self.state_dir / "outgoing",
-                    metadata={"algorithm": "dumb_diloco"},
+                    metadata={
+                        "algorithm": "dumb_diloco",
+                        "delta_quantization": self.delta_quantization,
+                    },
                 )
             except Exception as exc:
                 self._last_error = str(exc)
@@ -812,7 +830,7 @@ class DumbDiLoCoCoordinator:
             if not (
                 (thread is not None and thread.is_alive())
                 or (poll_thread is not None and poll_thread.is_alive())
-                or (outer_loop is not None and outer_loop.is_alive())
+                or (outer_loop is not None and outer_loop.is_alive)
             ):
                 self._started = False
         if outer_loop is not None:
@@ -821,7 +839,7 @@ class DumbDiLoCoCoordinator:
             if not (
                 (self._upload_thread is not None and self._upload_thread.is_alive())
                 or (self._poll_thread is not None and self._poll_thread.is_alive())
-                or (self._outer_loop is not None and self._outer_loop.is_alive())
+                or (self._outer_loop is not None and self._outer_loop.is_alive)
             ):
                 self._started = False
 

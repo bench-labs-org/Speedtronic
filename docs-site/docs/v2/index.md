@@ -6,8 +6,10 @@ description: Overview of the v2 optimizer, scheduling, shape-efficiency, and asy
 
 # Speedtronic v2
 
-Version 2.0.0 adds optimization and systems techniques that can be enabled
-independently while preserving CPU, CUDA, and MPS fallbacks.
+Speedtronic 2.0 introduced optimization and systems techniques that remain
+available in 3.0.0 alongside stricter validation, pluggable DumbDiLoCo
+transports, and training-operator tooling. They can be enabled independently
+while preserving CPU, CUDA, and MPS fallbacks.
 
 ## What is new
 
@@ -36,5 +38,5 @@ independently while preserving CPU, CUDA, and MPS fallbacks.
 - [v2 optimizers](/docs/v2/optimizers)
 - [Out-of-order backprop scheduling](/docs/v2/scheduling)
 - [Shape validation](/docs/v2/shape-validation)
-- [0.1.0 to 2.0.0 migration](/docs/v2/migration)
+- [Upgrading to 3.0.0](/docs/v2/migration)
 - [Deferred and roadmap decisions](/docs/v2/roadmap)

@@ -68,30 +68,36 @@ def main() -> int:
     if f"## {version} - " not in changelog:
         problems.append(f"CHANGELOG.md has no '## {version} - ' section")
 
-    if not PDF.is_file():
-        problems.append(f"missing documentation PDF: {PDF}")
-    else:
-        try:
-            import pymupdf
-        except ImportError:
-            pymupdf = None
+    expected_hash = current_docs_fingerprint()
+    pdf_candidates = [
+        PDF,
+        PDF.with_name(f"speedtronic-documentation-{version}.pdf"),
+    ]
+    try:
+        import pymupdf
+    except ImportError:
+        pymupdf = None
+    for pdf_path in pdf_candidates:
+        if not pdf_path.is_file():
+            problems.append(f"missing documentation PDF: {pdf_path}")
+            continue
         if pymupdf is not None:
-            with pymupdf.open(PDF) as doc:
+            with pymupdf.open(pdf_path) as doc:
                 metadata = doc.metadata or {}
                 title = metadata.get("title") or ""
                 subject = metadata.get("subject") or ""
                 if version not in title or version not in subject:
                     problems.append(
-                        f"PDF metadata version mismatch: title={title!r} subject={subject!r}"
+                        f"{pdf_path.name} metadata version mismatch: "
+                        f"title={title!r} subject={subject!r}"
                     )
                 first_page = doc[0].get_text() if doc.page_count else ""
                 if version not in first_page:
-                    problems.append("PDF cover page does not show the current version")
+                    problems.append(f"{pdf_path.name} cover page does not show current version")
                 keywords = metadata.get("keywords") or ""
-                expected_hash = current_docs_fingerprint()
                 if f"docs-sha256:{expected_hash}" not in keywords:
                     problems.append(
-                        "committed PDF is stale: rebuild it with "
+                        f"{pdf_path.name} is stale: rebuild with "
                         "`python docs-site/scripts/build_pdf.py`"
                     )
 

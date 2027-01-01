@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Iterable, Protocol
 
 import torch
@@ -38,6 +39,10 @@ class TrainResult:
     final_loss: float | None
     elapsed_s: float
     metrics: list[dict[str, Any]]
+    forward_time_s: float = 0.0
+    backward_optim_time_s: float = 0.0
+    sync_time_s: float = 0.0
+    checkpoint_time_s: float = 0.0
 
 
 class Trainer:
@@ -98,7 +103,7 @@ class Trainer:
                 self._dataloader_initial_generator_state = None
         self.samples = 0
         self.tokens = 0
-        self._active_model = self.model
+        self._active_model: Any = self.model
         self._compiled = False
         self._started = False
         self._deferred_coordinator_state: dict[str, Any] | None = None
@@ -399,7 +404,31 @@ class Trainer:
         self._last_checkpoint_step = self.step
         self.logger.emit("checkpoint", {"step": self.step, "path": str(path)})
 
+    def _warn_resume_config_mismatch(self, state: dict[str, Any]) -> None:
+        saved = state.get("config")
+        if not isinstance(saved, dict):
+            return
+        current = _checkpoint_config(self.config)
+        if not isinstance(current, dict):
+            return
+        changed: list[str] = []
+        for section in ("optimizer", "precision", "model"):
+            if saved.get(section) != current.get(section):
+                changed.append(section)
+        if changed:
+            message = (
+                "resume config differs for section(s): "
+                + ", ".join(changed)
+                + "; optimizer/model state may be partially loaded"
+            )
+            self.logger.warning(message)
+            if hasattr(self.logger, "emit"):
+                self.logger.emit(
+                    "resume_config_mismatch", {"sections": changed, "message": message}
+                )
+
     def resume(self, state: dict[str, Any]) -> None:
+        self._warn_resume_config_mismatch(state)
         self.model.load_state_dict(state["model"])
         if state.get("optimizer") is not None:
             self.optimizer.load_state_dict(state["optimizer"])
@@ -498,6 +527,10 @@ class Trainer:
         )
         finite_check = bool(getattr(getattr(self.config, "optimizer", None), "finite_check", False))
         consecutive_skips = 0
+        forward_time = 0.0
+        backward_optim_time = 0.0
+        sync_time = 0.0
+        checkpoint_time = 0.0
         try:
             while self.step < target_step:
                 loss_total: torch.Tensor | None = None
@@ -543,10 +576,12 @@ class Trainer:
                     batch = self._move_batch(batch)
                     if self._ooo_scheduler is not None:
                         self._ooo_scheduler.begin()
+                    forward_started = time.perf_counter()
                     try:
                         with autocast_context(self.precision, self.device):
                             loss, _ = self._forward_with_compile_fallback(batch)
                     finally:
+                        forward_time += time.perf_counter() - forward_started
                         if self._ooo_scheduler is not None:
                             self._ooo_scheduler.finish()
                     if loss.ndim != 0:
@@ -554,11 +589,13 @@ class Trainer:
                     if finite_check and not bool(torch.isfinite(loss.detach()).all()):
                         skip_reason = "non_finite_loss"
                         continue
+                    backward_started = time.perf_counter()
                     loss_value = self._optimizer_step(
                         loss,
                         micro_index == self.accumulation_steps - 1,
                         loss_scale=loss_scale,
                     )
+                    backward_optim_time += time.perf_counter() - backward_started
                     weighted_loss = loss_value * loss_scale if token_weighted else loss_value
                     loss_total = weighted_loss if loss_total is None else loss_total + weighted_loss
                 if skip_reason is not None or not self._last_step_applied:
@@ -583,7 +620,9 @@ class Trainer:
                 if self.scheduler is not None:
                     self.scheduler.step()
                 if self.coordinator is not None:
+                    sync_started = time.perf_counter()
                     weights_replaced = self.coordinator.after_optimizer_step(self.model, self.step)
+                    sync_time += time.perf_counter() - sync_started
                     if weights_replaced:
                         self._reset_inner_optimizer_if_needed()
                 current_lr = self.optimizer.param_groups[0].get("lr", 0.0)
@@ -612,7 +651,9 @@ class Trainer:
                 }
                 self.logger.emit("train_step", metric)
                 metrics.append(metric)
+                checkpoint_started = time.perf_counter()
                 self._checkpoint()
+                checkpoint_time += time.perf_counter() - checkpoint_started
         finally:
             if self.coordinator is not None:
                 self.coordinator.stop()
@@ -621,7 +662,9 @@ class Trainer:
                 self._ooo_scheduler.dispose()
                 self._ooo_scheduler = None
         if self.step > 0:
+            checkpoint_started = time.perf_counter()
             self._checkpoint(force=True)
+            checkpoint_time += time.perf_counter() - checkpoint_started
         elapsed = time.perf_counter() - started
         result = TrainResult(
             steps=self.step,
@@ -630,10 +673,45 @@ class Trainer:
             final_loss=final_loss,
             elapsed_s=elapsed,
             metrics=list(metrics),
+            forward_time_s=forward_time,
+            backward_optim_time_s=backward_optim_time,
+            sync_time_s=sync_time,
+            checkpoint_time_s=checkpoint_time,
         )
-        self.logger.emit(
-            "train_end", {"steps": self.step, "elapsed_s": elapsed, "loss": final_loss}
-        )
+        logging_config = getattr(self.config, "logging", None)
+        run_config = getattr(self.config, "run", None)
+        report_paths: dict[str, Path] = {}
+        if (
+            self.checkpoint_manager is not None
+            and run_config is not None
+            and getattr(run_config, "output_dir", None)
+            and bool(getattr(logging_config, "run_report", True))
+        ):
+            try:
+                from .report import write_run_report
+
+                latest_checkpoint = None
+                latest = self.checkpoint_manager.latest_path()
+                if latest is not None:
+                    latest_checkpoint = str(latest)
+                report_paths = write_run_report(
+                    run_config.output_dir,
+                    self.config,
+                    self,
+                    result,
+                    checkpoint_path=latest_checkpoint,
+                )
+            except Exception as exc:
+                self.logger.warning("could not write offline run report: %s", exc)
+        end_payload: dict[str, Any] = {
+            "steps": self.step,
+            "elapsed_s": elapsed,
+            "loss": final_loss,
+        }
+        if report_paths:
+            end_payload["run_manifest"] = str(report_paths.get("manifest"))
+            end_payload["report"] = str(report_paths.get("report"))
+        self.logger.emit("train_end", end_payload)
         return result
 
     train = fit

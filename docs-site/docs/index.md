@@ -9,7 +9,7 @@ description: Source-complete documentation for the Speedtronic 3.0.0 PyTorch tra
 
 **GPU-agnostic PyTorch training, built for speed.**
 
-Speedtronic 3.0.0 is an alpha, architecture-neutral Python training framework. A run is assembled from a validated configuration, a registered `torch.nn.Module`, a data source, AdamW or hybrid Muon, an optional scheduler, precision handling, checkpoints, metrics, and—optionally—a Hub-backed DumbDiLoCo coordinator.
+Speedtronic 3.0.0 is an alpha, architecture-neutral Python training framework. A run is assembled from a validated configuration, a registered `torch.nn.Module`, a data source, AdamW or hybrid Muon, an optional scheduler, precision handling, checkpoints, metrics, reports, and—optionally—a pluggable-transport DumbDiLoCo coordinator.
 
 :::info Documentation scope
 
@@ -27,10 +27,11 @@ This site documents every local implementation module, every top-level class and
 | Optimization | AdamW, hybrid Muon/Muon+, cautious updates, gradient accumulation, clipping, warmup, cosine or constant schedule |
 | Precision | FP32, FP16, BF16, CUDA `GradScaler`, fused-AdamW probing |
 | Performance | Optional `torch.compile`, opt-in CUDA stream backprop, gradient checkpointing, worker prefetch, pinned memory |
-| Data | Deterministic synthetic data, streamed UTF-8 text, serialized datasets, programmatic datasets |
-| Persistence | Atomic local checkpoints with model/optimizer/scheduler/RNG/counters |
-| Distributed | Asynchronous DumbDiLoCo over a Hugging Face model repository |
-| Observability | Text/JSONL metrics plus callable, W&B, and TensorBoard hook adapters |
+| Data | Deterministic synthetic data, worker-sharded streaming text, pre-tokenized memmap files, serialized/programmatic datasets, token-weighted accumulation |
+| Persistence | Private atomic local checkpoints with model/optimizer/scheduler/data progress/RNG/counters, safe loading, `checkpoint list/inspect`, offline manifest + HTML report |
+| Distributed | Asynchronous DumbDiLoCo over Hugging Face Hub (default), filesystem, optional S3, or custom transports with secure checks and immutable versioned globals |
+| Observability | Tee console/file + JSONL/CSV metrics, bounded history, W&B/TensorBoard/MLflow hooks, lifecycle cleanup |
+| Tooling | `init`, strict `validate --check`, `plan`, `doctor`, paired `bench`, JSON `schema`, stdin/`--set` overrides, bundled training Agent Skill and `llms.txt`/Markdown mirrors |
 
 ## One-minute path
 
@@ -83,14 +84,15 @@ flowchart TD
 - [Packaging](/docs/operations/packaging)
 - [Troubleshooting](/docs/operations/troubleshooting)
 - [Security and limitations](/docs/operations/security-and-limitations)
+- [Training Agent Skill](/docs/operations/agent-skill)
 
 ## Project identity
 
 - Package/distribution name: `speedtronic`
 - Version: `3.0.0`
 - Python: `>=3.11`
-- PyTorch: `>=2.1`
+- PyTorch: `>=2.6`
 - License: Apache-2.0
 - Default training device: `auto` → CUDA, then MPS, then CPU
 - Default checkpoint directory: `<run.output_dir>/checkpoints`
-- Distributed transport: Hugging Face model repository files
+- DumbDiLoCo transports: Hugging Face Hub (default), filesystem, optional S3, custom transport protocol

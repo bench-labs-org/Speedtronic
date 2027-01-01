@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "speedtronic"
 dynamic = ["version"]
-description = "A fast, efficient, architecture-neutral training engine with DumbDiLoCo"
+description = "GPU-agnostic PyTorch training with Muon, pluggable DumbDiLoCo transports, PDF docs, and a training Agent Skill"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -51,6 +51,7 @@ dev = [
   "pytest-timeout>=2.3,<3",
   "pytest-randomly>=3.15,<6",
   "ruff>=0.9,<1",
+  "mypy>=1.10,<3",
 ]
 docs = [
   "playwright>=1.63,<2",
@@ -84,7 +85,7 @@ include = ["speedtronic*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-speedtronic = ["templates/*.yaml"]
+speedtronic = ["py.typed", "templates/*.yaml", "skill/*.md", "skill/references/*.md", "skill/scripts/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -94,9 +95,15 @@ markers = [
   "cuda: tests that require an available CUDA device",
 ]
 
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = false
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+extend-exclude = ["src/speedtronic/skill"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]

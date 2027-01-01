@@ -43,7 +43,7 @@ loss_tensor
 
 or a tuple/list whose first element is a loss or compatible 3-D logits.
 
-A bare tensor is always interpreted as a loss, not logits.
+A scalar (or non-3-D) bare tensor is a loss. A bare 3-D tensor is treated as causal logits only when compatible labels are present; otherwise Speedtronic raises a clear error instead of treating logits as a loss.
 
 ## Step 3: Register a factory
 

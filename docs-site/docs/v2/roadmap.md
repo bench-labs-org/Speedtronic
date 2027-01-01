@@ -10,6 +10,14 @@ The v2 addendum deliberately separates implemented work from ideas that
 require more evidence. Speedtronic records those decisions so they do not
 become undocumented dead flags.
 
+## Implemented in 3.0.0
+
+- Pluggable DumbDiLoCo transports (Hugging Face, filesystem, optional S3, custom protocol).
+- Versioned/immutable DumbDiLoCo globals with ledger digest and explicit role/node IDs.
+- Native cautious AdamW/Muon updates, batched/optionally compiled Newton–Schulz, token-weighted loss, finite guards.
+- Pre-tokenized memmap data, worker-sharded text streaming, deterministic worker seeding.
+- Training-operator Agent Skill bundle, CLI planning/benchmarking/checkpoint tooling, JSON Schema, offline manifest/report, llms mirrors, versioned PDF/release bundles.
+
 ## Implemented in 2.0.0
 
 - Hybrid Muon and AdamW routing.

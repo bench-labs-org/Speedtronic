@@ -166,7 +166,7 @@ A template for a larger local text run with distributed fields present but disab
 > **Caution** — Not runnable as shipped
 >
 >
-> It references `data/train.txt`, which is not included in the repository. Create or change that path before training. `speedtronic validate` performs schema validation and does not open the file.
+> It references `data/train.txt`, which is not included in the repository. Create or change that path before training. Plain `speedtronic validate` performs strict schema/type validation without opening files; `speedtronic validate --check` and `speedtronic plan` verify the file exists and run shape/model preflight.
 >
 
 #### Run

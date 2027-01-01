@@ -75,6 +75,7 @@ const sidebars = {
         'operations/packaging',
         'operations/troubleshooting',
         'operations/security-and-limitations',
+        'operations/agent-skill',
       ],
     },
     {

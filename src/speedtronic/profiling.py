@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol, TextIO
 
+from .hooks import close_hook, dispatch_event
+
 Metric = dict[str, Any]
 Hook = Callable[[str, dict[str, Any]], None]
 
@@ -84,6 +86,7 @@ class MetricLogger:
         self.hooks = self.hooks or []
         self._start = time.perf_counter()
         self._emit_lock = threading.RLock()
+        self._closed = False
 
     def emit(self, event: str, payload: Metric) -> None:
         with self._emit_lock:
@@ -107,11 +110,7 @@ class MetricLogger:
             self._json_handle.flush()
         for hook in self.hooks or []:
             try:
-                callback = getattr(hook, "on_event", None)
-                if callable(callback):
-                    callback(event, safe)
-                else:
-                    hook(event, safe)
+                dispatch_event(hook, event, safe)
             except Exception as exc:  # hooks must not kill training
                 self._logger.warning("metric hook failed: %s", exc)
 
@@ -132,6 +131,9 @@ class MetricLogger:
 
     def close(self) -> None:
         with self._emit_lock:
+            if self._closed:
+                return
+            self._closed = True
             for handler in list(self._logger.handlers):
                 if getattr(handler, "_speedtronic", False):
                     handler.flush()
@@ -142,6 +144,11 @@ class MetricLogger:
                 self._json_handle.flush()
                 self._json_handle.close()
                 self._json_handle = None
+            for hook in self.hooks or []:
+                try:
+                    close_hook(hook)
+                except Exception as exc:
+                    self._logger.warning("metric hook close failed: %s", exc)
 
 
 def _format_metrics(metrics: Metric) -> str:
@@ -162,11 +169,7 @@ class CallbackList:
 
     def on_event(self, event: str, payload: dict[str, Any]) -> None:
         for callback in self.callbacks:
-            method = getattr(callback, "on_event", None)
-            if method:
-                method(event, payload)
-            elif callable(callback):
-                callback(event, payload)
+            dispatch_event(callback, event, payload)
 
 
 __all__ = ["CallbackList", "MetricLogger", "TrainingHook", "memory_usage_bytes"]

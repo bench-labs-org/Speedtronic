@@ -22,11 +22,13 @@ SpeedtronicConfig
 ├── checkpoint
 ├── logging
 ├── distributed
+├── shape_validation
 ├── gradient_checkpointing
-└── compile
+├── compile
+├── ooo_backprop / ooo_streams
 ```
 
-The runtime composition root, `build_runtime()`, converts that declarative description into concrete objects. Configuration validation is deliberately structural and lightweight; it does not guarantee that a data path exists or that a custom model can train.
+The runtime composition root, `build_runtime()`, converts that declarative description into concrete objects. Config parsing strictly validates types, cross-section dimensions/vocab, and output path containment; `speedtronic validate --check` / `plan` additionally verify local data paths and model construction.
 
 ## Microbatch versus optimizer step
 
@@ -65,7 +67,7 @@ The built-in causal loader emits:
 {
     "input_ids": LongTensor[batch, sequence],
     "labels": LongTensor[batch, sequence],
-    "attention_mask": BoolTensor[batch, sequence],
+    # optional; present only when sequences were padded, for bool attention_mask
 }
 ```
 
@@ -79,9 +81,12 @@ A model can return:
 - `{"loss": loss, ...}`;
 - `{"logits": logits, ...}` plus compatible labels;
 - a tuple/list whose first item is a loss;
-- a tuple/list whose first item is 3-D causal logits.
+- a tuple/list whose first item is 3-D causal logits with compatible labels.
 
-A bare tensor is always interpreted as a loss, not logits. Extra metrics returned in an output mapping are not currently forwarded to `MetricLogger`.
+A bare tensor is a loss only when it is scalar/not 3-D. A raw 3-D tensor without
+compatible labels is rejected with a clear error instead of being treated as a
+loss. Extra metrics returned in an output mapping are not currently forwarded to
+`MetricLogger`; emit metrics through hooks/events instead.
 
 ## Precision resolution
 
@@ -91,19 +96,27 @@ A bare tensor is always interpreted as a loss, not logits. Extra metrics returne
 - CUDA without BF16 support → FP16 plus `GradScaler`;
 - CPU or MPS → FP32.
 
-Explicit FP16 on CPU and mixed precision on MPS fall back to FP32. Unsupported BF16 on CUDA also falls back. Explicit CPU BF16 is not capability-checked by Speedtronic.
+Explicit FP16 on CPU and mixed precision on MPS fall back to FP32 with a
+`RuntimeWarning` and `PrecisionPlan.fallback_reason`. Unsupported BF16 on CUDA
+also falls back. Explicit CPU BF16 is not capability-checked by Speedtronic;
+`plan` reports fallback reasons.
 
 ## Checkpoint versus distributed global state
 
-A local trainer checkpoint contains model, optimizer, scheduler, scaler, counters, RNG, redacted config, and coordinator state. It is saved beneath the local filesystem.
+A local trainer checkpoint contains model, optimizer, scheduler, scaler,
+counters, persisted data progress (microbatches), RNG, scrubbed config, and
+coordinator state. It is written atomically under the local filesystem with
+owner-only permissions.
 
 DumbDiLoCo additionally maintains:
 
-- a Hub-global model and outer step;
+- a transport-global immutable model version and outer step metadata;
 - a master's local processed-delta ledger and Nesterov momentum;
-- per-node baselines and cached global files.
+- per-node baselines, one bounded pending upload, and repo-scoped cached global files.
 
-These are separate state domains. A worker restart begins from the latest global version it can read, not from an exact continuation of its DataLoader or partial inner loop.
+These are separate state domains. Resume restores the latest installed global
+baseline and skips persisted data microbatches; worker restart checks for a newer
+global version before local work continues.
 
 ## DumbDiLoCo vocabulary
 
@@ -112,12 +125,12 @@ These are separate state domains. A worker restart begins from the latest global
 | Local step | One completed local AdamW optimizer update |
 | Inner step | A local step; the name emphasizes that it belongs to the local objective |
 | Inner boundary | `local_step % inner_steps == 0` |
-| Baseline | Model state captured at the last successful upload or global installation |
+| Baseline | Model state captured at the last installed global (or initial model) |
 | Pseudo-gradient | `baseline - current`; not an autograd gradient |
 | Outer round | One successful master aggregation/publication |
 | Outer step | Monotonic integer published in `global/step_count.json` |
 | Node delta | Floating-state safetensors plus path/header metadata |
-| Global model | Complete CPU-cloned `state_dict` published by the master |
+| Global model | Complete CPU-cloned `state_dict` at immutable `global/step_<n>.safetensors` |
 
 ## State ownership
 
@@ -129,7 +142,7 @@ These are separate state domains. A worker restart begins from the latest global
 | CUDA scaler | `GradScaler` | Yes | No |
 | Step/sample/token counters | `Trainer` | Yes | No |
 | Global RNG | Python/NumPy/PyTorch | Yes | No |
-| DataLoader position | PyTorch loader/workers | No | No |
+| DataLoader position | `Trainer` microbatch counter + seeded generator | Yes (`data_progress`) | No |
 | Global outer model | `MasterOuterLoop` | Master state | Yes |
 | Processed deltas | `MasterOuterLoop` | Master state | No |
 | Nesterov momentum | `MasterOuterLoop` | Master state | No |
@@ -140,7 +153,8 @@ These are separate state domains. A worker restart begins from the latest global
 - **Model factory:** `ModelRegistry` / `register_model`
 - **Gradient checkpointing:** `model.set_gradient_checkpointing(enabled)`
 - **Dataset and tokenizer:** `build_dataloader(dataset=..., tokenizer=...)`
+- **Distributed transport:** implement `SyncTransport` and inject `hub=` or `build_transport`
 - **Coordinator:** implement the `SyncCoordinator` protocol
-- **Metrics:** callables or objects with `on_event(event, payload)`
+- **Metrics:** callables or objects with `on_event(event, payload)` and optional `finish()`/`close()`
 
 See [architecture](../reference/architecture), [extensions](../reference/extensions), and [DumbDiLoCo](../distributed/overview).

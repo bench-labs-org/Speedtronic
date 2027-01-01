@@ -110,7 +110,10 @@ class RotaryEmbedding(nn.Module):
         ):
             return self._cached_cos[:seq_len], self._cached_sin[:seq_len]
         positions = torch.arange(seq_len, device=device, dtype=torch.float32)
-        frequencies = torch.outer(positions, self.inv_freq.to(device=device, dtype=torch.float32))
+        inv_freq = self.inv_freq
+        if not isinstance(inv_freq, torch.Tensor):  # pragma: no cover - typing guard
+            raise TypeError("rotary inv_freq buffer is not a tensor")
+        frequencies = torch.outer(positions, inv_freq.to(device=device, dtype=torch.float32))
         emb = torch.cat((frequencies, frequencies), dim=-1)
         cos = emb.cos().to(dtype=dtype)
         sin = emb.sin().to(dtype=dtype)
@@ -192,7 +195,7 @@ class CausalSelfAttention(nn.Module):
 class SwiGLU(nn.Module):
     def __init__(self, config: GPTConfig) -> None:
         super().__init__()
-        hidden_dim = max(1, int(config.d_ff * (2 / 3)))
+        hidden_dim = max(1, int((config.d_ff or 0) * (2 / 3)))
         # Round to a multiple of the head count for tensor-core friendly
         # shapes while preserving the requested approximate width.
         hidden_dim = ((hidden_dim + config.n_head - 1) // config.n_head) * config.n_head
@@ -287,7 +290,9 @@ class ReferenceTransformer(nn.Module):
             self.config.d_model // self.config.n_head, self.config.rope_base
         )
         if self.config.tie_weights:
-            self.lm_head.weight = self.transformer["wte"].weight
+            embedding = self.transformer["wte"]
+            assert isinstance(embedding, nn.Embedding)
+            self.lm_head.weight = embedding.weight
         self.apply(self._init_weights)
         self.gradient_checkpointing = False
 
@@ -302,8 +307,10 @@ class ReferenceTransformer(nn.Module):
 
     def set_gradient_checkpointing(self, enabled: bool = True) -> None:
         self.gradient_checkpointing = bool(enabled)
-        for block in self.transformer["h"]:
-            block.gradient_checkpointing = self.gradient_checkpointing
+        blocks = self.transformer["h"]
+        assert isinstance(blocks, nn.ModuleList)
+        for block in blocks:
+            setattr(block, "gradient_checkpointing", self.gradient_checkpointing)
 
     def forward(
         self,
@@ -326,7 +333,9 @@ class ReferenceTransformer(nn.Module):
             prepared_mask = _build_attention_mask(
                 attention_mask, input_ids.shape[0], seq_len, x.device, x.dtype
             )
-        for block in self.transformer["h"]:
+        blocks = self.transformer["h"]
+        assert isinstance(blocks, nn.ModuleList)
+        for block in blocks:
             x = block(x, self.rope, attention_mask, prepared_mask)
         x = self.transformer["ln_f"](x)
         logits = self.lm_head(x)

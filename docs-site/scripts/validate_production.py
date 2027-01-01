@@ -20,6 +20,7 @@ BUILD = ROOT / "build"
 # Assets that are expected to be copied verbatim from static/.
 REQUIRED_FILES = [
     Path("pdf/speedtronic-documentation.pdf"),
+    Path("llms.txt"),
 ]
 
 HREF = re.compile(r'(?:href|src)="([^"]+)"')

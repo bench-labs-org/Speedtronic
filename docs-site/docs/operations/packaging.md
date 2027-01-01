@@ -2,7 +2,7 @@
 id: packaging
 title: Packaging and Release
 sidebar_label: Packaging
-description: PyPI metadata, setuptools src layout, wheel/sdist contents, dependencies, version synchronization, and local release gates.
+description: PyPI metadata, dynamic versioning, wheel/sdist contents, extras, release artifact bundles, and local release gates.
 ---
 
 # Packaging and release
@@ -11,12 +11,14 @@ description: PyPI metadata, setuptools src layout, wheel/sdist contents, depende
 
 ```text
 name: speedtronic
-version: 2.0.0
 requires-python: >=3.11
 license: Apache-2.0
 ```
 
-The distribution and import package are both named `speedtronic`. The repository URL may use title case, but PyPI normalization and metadata are exactly `speedtronic`.
+The distribution and import package are both named `speedtronic`; PyPI
+normalization preserves that identity. Version `3.0.0` is defined once in
+`src/speedtronic/_version.py`, imported by the package, and exposed to setuptools
+as a dynamic version attribute.
 
 ## Build system
 
@@ -24,9 +26,13 @@ The distribution and import package are both named `speedtronic`. The repository
 [build-system]
 requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = {attr = "speedtronic._version.__version__"}
 ```
 
-The modern SPDX license expression and `license-files = ["LICENSE"]` require a sufficiently recent setuptools backend.
+The modern SPDX license expression and `license-files = ["LICENSE"]` require a
+recent setuptools backend.
 
 ## Runtime dependencies
 
@@ -35,36 +41,22 @@ torch>=2.6
 safetensors>=0.4
 PyYAML>=6.0
 numpy>=1.24
-huggingface-hub>=0.23
+huggingface-hub>=1.26
 ```
 
-Install the appropriate CPU or CUDA PyTorch wheel for the target environment when the default PyPI wheel is not appropriate.
+Install the appropriate CPU or CUDA PyTorch wheel for the target environment
+when the default PyPI wheel is not appropriate. PyTorch >=2.6 is required for
+safe `weights_only=True` loading guarantees.
 
 ## Optional dependencies
 
-### Development
-
-```text
-pytest>=7.4
-ruff>=0.5
-```
-
-### Logging
-
-```text
-wandb>=0.16
-tensorboard>=2.14
-```
-
-### Release
-
-```text
-build>=1.2
-check-wheel-contents>=0.6
-twine>=6.0
-```
-
-The release extra is for maintainers and is not required at runtime.
+| Extra | Contents |
+|---|---|
+| `dev` | pytest (+cov/timeout/randomly), Ruff, mypy |
+| `docs` | Playwright, PyMuPDF (version-ranged for PDF tooling) |
+| `logging` | W&B and TensorBoard adapters |
+| `s3` | boto3 for `S3Transport` |
+| `release` | build, check-wheel-contents, twine |
 
 ## Console entry point
 
@@ -73,19 +65,10 @@ The release extra is for maintainers and is not required at runtime.
 speedtronic = "speedtronic.cli:main"
 ```
 
-This creates:
+Installs `speedtronic ...`; `python -m speedtronic ...` delegates to the same
+function.
 
-```bash
-speedtronic ...
-```
-
-The package also supports:
-
-```bash
-python -m speedtronic ...
-```
-
-## Source layout
+## Source layout and package data
 
 ```toml
 [tool.setuptools]
@@ -95,131 +78,103 @@ package-dir = {"" = "src"}
 where = ["src"]
 include = ["speedtronic*"]
 namespaces = false
+
+[tool.setuptools.package-data]
+speedtronic = [
+  "py.typed",
+  "templates/*.yaml",
+  "skill/*.md",
+  "skill/references/*.md",
+  "skill/scripts/*.py",
+]
 ```
 
-The wheel contains only regular packages matching `speedtronic*`:
-
-```text
-speedtronic/
-speedtronic/distributed/
-```
-
-Tests, configs, and examples are not installed as wheel package data.
+The wheel includes importable packages plus `py.typed`, starter templates used
+by `speedtronic init`, and the training Agent Skill installed by
+`speedtronic skill install`. Tests, repository docs, and source-checkout
+`configs/` are not installed as top-level wheel directories.
 
 ## Source distribution manifest
 
-`MANIFEST.in` includes:
-
-```text
-LICENSE
-README.md
-pyproject.toml
-configs/*.yaml
-examples/*.py
-examples/*.yaml
-CHANGELOG.md
-tests/*.py
-```
-
-It excludes bytecode and generated run/state directories.
-
-## Wheel versus sdist
-
-| Artifact | Intended use | Includes |
-|---|---|---|
-| Wheel | Installation | Importable package, metadata, license, entry point |
-| Source archive | Source review/build | Wheel source plus tests, configs, examples, manifest, README, license |
-
-Commands such as `speedtronic train --config configs/smoke.yaml` are source-checkout/source-archive examples. An arbitrary installed wheel does not guarantee that top-level `configs/` exists beside the environment.
+`MANIFEST.in` includes LICENSE, README, pyproject, changelog, configs, examples,
+tests, and docs/build metadata as needed for source review. Bytecode, virtual
+environments, runs, checkpoints, state caches, and build outputs are excluded.
 
 ## Version synchronization
 
-The version appears in:
+`src/speedtronic/_version.py` is canonical. Checks enforce consistency across:
 
-```text
-pyproject.toml
-src/speedtronic/__init__.py
-```
+- `docs-site/package.json` and `package-lock.json` (`3.0.0`);
+- `skills/speedtronic/SKILL.md` metadata version;
+- `CHANGELOG.md` top release section;
+- PDF metadata/cover and versioned PDF filename;
+- generated versioned mirrors.
 
-They currently both contain `2.0.0`. A release should update both and rebuild.
+`docs-site/scripts/validate_release_artifacts.py` verifies the version and docs
+fingerprint embedded in the committed PDF and that bundled skill references are
+current.
 
 ## Local release sequence
 
 ```bash
-python -m pip install -e '.[dev]'
-python -m pytest -q
-python -m ruff check src tests examples
-python -m ruff format --check src tests examples
-python -m compileall src
+python -m pip install -e '.[dev,docs]'
+pytest -q --cov=speedtronic --cov-fail-under=70
+ruff check src tests examples
+ruff format --check src tests examples
+mypy src/speedtronic
+python -m compileall -q src
 
+# Docs/PDF/artifacts
+cd docs-site && npm ci && cd ..
+npm --prefix docs-site run build
+python docs-site/scripts/build_skill.py --check
+python docs-site/scripts/generate_llms.py --check
+python docs-site/scripts/validate_release_artifacts.py
+python docs-site/scripts/build_pdf.py
+python docs-site/scripts/validate_pdf.py
+python docs-site/scripts/package_release_artifacts.py
+
+# Distribution
 python -m pip install build twine check-wheel-contents
 rm -rf dist build
 python -m build
 python -m twine check dist/*
-check-wheel-contents dist/speedtronic-2.0.0-py3-none-any.whl
+check-wheel-contents dist/speedtronic-3.0.0-py3-none-any.whl
 ```
 
-Install into a clean environment and test the console command before upload.
+Install the wheel into a clean environment and smoke test before upload:
+
+```bash
+python -m venv /tmp/st-venv
+/tmp/st-venv/bin/pip install dist/speedtronic-3.0.0-py3-none-any.whl
+/tmp/st-venv/bin/speedtronic init --template smoke -o smoke.yaml
+/tmp/st-venv/bin/speedtronic validate --config smoke.yaml --check
+/tmp/st-venv/bin/speedtronic train --config smoke.yaml --device cpu --max-steps 1
+```
+
+## Release artifacts
+
+`docs-site/scripts/package_release_artifacts.py` creates versioned PDFs (regular
+and large-print), skill/docs zip bundles, `release-manifest.json`, and
+`SHA256SUMS` under `dist/release-artifacts/3.0.0/`. The site also serves
+versioned PDF URLs (`/pdf/speedtronic-documentation-3.0.0.pdf`) and versioned
+Markdown mirrors under `/versions/3.0.0/`.
 
 ## Artifact inspection
 
-For a wheel:
+For a wheel verify `Name: speedtronic`, dynamic version metadata, Python
+requirement `>=3.11`, Apache license, console entry point, `py.typed`, bundled
+templates, and bundled skill files; reject unexpected top-level packages. For an
+sdist inspect `SOURCES.txt`/archive contents and confirm no environments, runs,
+checkpoints, or bytecode are included.
 
-- verify `Name: speedtronic`;
-- verify version and Python requirement;
-- verify Apache license file;
-- verify console entry point;
-- verify `speedtronic` and `speedtronic.distributed` modules;
-- reject unexpected top-level packages.
+## CI platform/tooling policy
 
-For an sdist:
+GitHub Actions uses current pinned major versions (checkout/setup-python/
+setup-node v7), Python matrix 3.11–3.13 on Ubuntu plus macOS/Windows platform
+jobs, Node 24, and explicit dependency extras. Tests run randomized with 60 s
+per-test timeout and coverage floor; docs/PDF/artifact validation and clean-wheel
+install are separate gates. `npm audit` remaining transitive Docusaurus 3.10
+build-tool advisories are tracked under [Security and Limitations](./security-and-limitations).
 
-- inspect `SOURCES.txt`/archive contents;
-- ensure tests/configs/examples are included;
-- ensure virtual environments, runs, checkpoints, and bytecode are absent.
-
-## PyPI upload
-
-The project is published at:
-
-```text
-https://pypi.org/project/speedtronic/
-```
-
-Do not print or inspect credential files. Let Twine resolve its existing non-interactive configuration or SDK credential environment. A PyPI release filename cannot be overwritten once uploaded; fix metadata and increment the version for a new release.
-
-## Documentation build
-
-The Docusaurus project is isolated under `docs-site` and does not affect the Python wheel.
-
-```bash
-cd docs-site
-npm ci
-npm run build
-npm run serve
-```
-
-Generated directories:
-
-```text
-docs-site/node_modules/
-docs-site/.docusaurus/
-docs-site/build/
-```
-
-are ignored locally.
-
-## Release checklist
-
-- [ ] Version values agree.
-- [ ] Changelog/release intent is defined outside the source if needed.
-- [ ] Tests, lint, formatting, and compilation pass.
-- [ ] Wheel and sdist build.
-- [ ] Twine metadata check passes.
-- [ ] Wheel contents are clean.
-- [ ] Clean-environment installation works.
-- [ ] CLI and smoke run work from the wheel/source archive.
-- [ ] No secret is stored in source or distribution metadata.
-- [ ] Documentation build passes without deployment.
-
-Related: [Testing](./testing), [Shipped Examples](../examples/shipped-examples), and [Troubleshooting](./troubleshooting).
+See [Testing](./testing) and [Security and Limitations](./security-and-limitations).

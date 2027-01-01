@@ -2,52 +2,64 @@
 id: observability
 title: Observability
 sidebar_label: Observability Guide
-description: Send Speedtronic metrics to files, JSONL, W&B, TensorBoard, or custom Python hooks.
+description: Send Speedtronic metrics to console/files, CSV, JSONL, W&B, TensorBoard, MLflow, run reports, or custom Python hooks.
 ---
 
 # Observability
 
-## Built-in text output
+## Console and files
 
-Every event is written to stdout by default:
-
-```text
-train_start start_step=0 target_step=100 ...
-train_step step=1 loss=2.31 ...
-checkpoint step=50 path=...
-train_end steps=100 elapsed_s=12.3 loss=1.84
-```
-
-The master distributed loop can also emit `outer_step` events.
-
-## Text file
+Every event is written to stdout. Configure `logging.file` to tee text output to
+a file, `logging.json_file` for JSONL, and `logging.csv_file` for spreadsheet
+friendly CSV events:
 
 ```yaml
+run:
+  name: demo
+  max_steps: 100
+  output_dir: runs/demo
 logging:
   level: INFO
-  file: runs/demo/train.log
+  file: logs/train.log
+  json_file: logs/metrics.jsonl
+  csv_file: logs/events.csv
   every_steps: 10
+  metric_history_limit: 1000
+  run_report: true
 ```
 
-Relative logging paths are resolved from the process working directory, not `run.output_dir`.
+All output paths resolve under `run.output_dir`; absolute paths require
+`run.allow_external_paths: true`. `logging.file` tees rather than replacing
+stdout. JSONL keeps one open handle and flushes every event. `metric_history_limit`
+bounds the in-memory `TrainResult.metrics` list; complete history remains in files
+and hooks.
 
-## JSONL file
+`speedtronic train --quiet` suppresses console info output while still writing
+files and the final CLI summary; `--log-every N` overrides the metric cadence.
+
+## Cadence and progress
+
+`logging.every_steps` filters `train_step` events before text, JSONL, CSV, and
+hook dispatch. Lifecycle, checkpoint, compile, skip, and distributed events are
+not filtered. Step metrics include `step`, `target_step`, `progress`, `eta_s`,
+throughput, samples/tokens, and memory when available.
+
+## Trackers from YAML
 
 ```yaml
 logging:
-  json_file: runs/demo/metrics.jsonl
-  every_steps: 1
+  tensorboard_dir: tensorboard
+  wandb_project: my-project
+  wandb_run_name: demo
+  wandb_mode: offline
+  # mlflow_experiment: speedtronic-demo
 ```
 
-Each line is a self-contained JSON event.
+Install `speedtronic[logging]` for TensorBoard/W&B, and the `mlflow` package for
+MLflow. `build_hooks()` constructs configured adapters; the logger calls their
+`finish()`/`close()` methods at shutdown.
 
-## Cadence
-
-`logging.every_steps` filters `train_step` events before text, JSONL, and hook dispatch. Lifecycle, checkpoint, compile, and outer events are not filtered by this field.
-
-The trainer still retains every metric dictionary in `TrainResult.metrics`, so long runs can accumulate memory even when output cadence is sparse.
-
-## Custom callable hook
+## Custom hooks
 
 ```python
 events = []
@@ -60,107 +72,42 @@ def collect(event: str, payload: dict) -> None:
 trainer, _ = build_runtime(config)
 trainer.logger.hooks.append(collect)
 result = trainer.fit()
+trainer.logger.close()
 ```
 
-A hook exception is caught and logged; it does not stop training.
+Class hooks may implement `on_event(event, payload)` and optional `finish()` or
+`close()`. Hook exceptions are caught and logged; they do not stop training.
 
-## Object hook
+## Offline report card
 
-```python
-class JsonlHook:
-    def on_event(self, event, payload):
-        ...
+With `logging.run_report: true`, completed runs write:
+
+```text
+runs/demo/run_manifest.json
+runs/demo/report.html
 ```
 
-`MetricLogger` prefers `hook.on_event` when present and otherwise calls the object directly.
-
-## W&B
-
-Install:
-
-```bash
-pip install 'speedtronic[logging]'
-```
-
-Attach:
-
-```python
-from speedtronic.integrations import WandbHook
-
-trainer, _ = build_runtime(config)
-wandb_hook = WandbHook(project="speedtronic")
-trainer.logger.hooks.append(wandb_hook)
-result = trainer.fit()
-```
-
-Every emitted event calls:
-
-```python
-wandb.log({**payload, "event": event})
-```
-
-The adapter currently has no public `close()`/finish method.
-
-## TensorBoard
-
-```python
-from speedtronic.integrations import TensorboardHook
-
-tb_hook = TensorboardHook(log_dir="runs/tensorboard")
-trainer.logger.hooks.append(tb_hook)
-result = trainer.fit()
-tb_hook.close()
-```
-
-Numeric values are written to `<event>/<key>`.
-
-## Direct logger construction
-
-```python
-from speedtronic.profiling import MetricLogger
-
-logger = MetricLogger(
-    level="INFO",
-    file="train.log",
-    json_file="metrics.jsonl",
-    every_steps=5,
-    hooks=[collect],
-)
-```
-
-Attach the logger to a directly constructed `Trainer`.
-
-## YAML limitation
-
-`LoggingConfig` has no `hooks` list. Adding one to YAML raises `ConfigError`. Programmatic attachment is required in 3.0.0.
-
-## Memory metrics
-
-`MetricLogger` adds `memory_bytes` from the current CUDA or MPS device when available. It does not accept a trainer device parameter, so a non-current CUDA device can report the wrong allocation.
+The manifest records package/device/config provenance (secrets redacted), phase
+timings, throughput, and checkpoint path. The HTML report embeds an accessible
+SVG loss chart and recent-step table with no network dependencies. Inspect them
+or attach them to a run review without a hosted dashboard.
 
 ## Distributed events
 
-The master emits:
-
-```json
-{
-  "event": "outer_step",
-  "outer_step": 4,
-  "deltas_found": 3,
-  "deltas_included": 2
-}
-```
-
-An empty round still emits the event with zero included deltas. Because the outer loop runs on a background thread, hook implementations should be thread-safe.
+DumbDiLoCo emits `outer_step`, `diloco_status`, `delta_upload_*`,
+`global_loaded`, and related events. Errors from background workers are surfaced
+through `delta_upload_failed`/`last_error` payloads and logs rather than being
+silently swallowed. Because worker threads emit concurrently, hook
+implementations should be thread-safe.
 
 ## Operational recommendations
 
-- Close file handlers explicitly for long-lived processes.
-- Close TensorBoard writers explicitly.
-- Finish W&B runs explicitly.
+- Close loggers/hooks explicitly in long-lived processes (runtime CLI closes
+  them automatically).
 - Keep hooks cheap and nonblocking.
-- Use JSONL for durable machine-readable telemetry.
-- Monitor hook warnings; failures are intentionally isolated.
-- Avoid placing secrets in metric payloads.
+- Use JSONL/CSV for durable machine-readable telemetry and the manifest/report
+  for offline review.
+- Monitor hook warnings; failures are isolated but visible.
+- Never place secrets in metric payloads.
 
 Related: [Observability API](../reference/observability) and [DumbDiLoCo](../distributed/overview).

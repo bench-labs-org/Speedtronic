@@ -2,328 +2,225 @@
 id: troubleshooting
 title: Troubleshooting
 sidebar_label: Troubleshooting
-description: Diagnose configuration, model, data, precision, checkpoint, compilation, logging, CLI, and DumbDiLoCo failures.
 ---
 
 # Troubleshooting
 
+Start with the fast preflight commands before spending GPU time:
+
+```bash
+speedtronic validate --config run.yaml --check
+speedtronic plan --config run.yaml
+speedtronic doctor --config run.yaml
+```
+
+`speedtronic validate` strictly parses YAML/JSON and prints a redacted normalized
+config; `--check` adds path/model/device/precision/shape preflight. `plan` shows
+optimizer routing and parameter/token/memory estimates without training. `doctor`
+reports installed packages, CUDA/MPS availability, optional extras, and whether
+an HF token environment variable is present (never its value).
+
 ## Configuration errors
 
-### `unknown configuration keys`
+### Unknown keys / "did you mean"
 
-Speedtronic rejects unknown keys intentionally.
+Unknown root/nested keys are rejected. Error messages include a close-match
+suggestion (`did you mean max_steps?`). Check spelling and indentation.
 
-Check:
+### Quoted booleans or wrong scalar types
 
-- section spelling;
-- top-level aliases (`name`, `seed`, `device`, `max_steps`, `output_dir`, `log_every`);
-- the current [configuration schema](../reference/configuration);
-- whether `logging.hooks` was added—hooks are programmatic in 3.0.0.
+YAML `"false"` is a string and is rejected; use unquoted `false`. The same strict
+typing applies to numeric/string fields and list items across every section.
 
-### `batch sizes must be positive`
+### Conflicting aliases
 
-Set positive `micro_batch_size` and `target_batch_size`.
+Top-level run aliases (`name`, `max_steps`, `output_dir`, `seed`, `device`,
+`log_every`) and nested `run.*` values must agree if both are present; conflicting
+values fail. `hub`/`diloco` aliases are accepted only without `distributed`.
 
-### `target_batch_size must be ... divisible`
+### Path containment errors
 
-Use:
+`checkpoint.directory`, `logging.file`/`json_file`/`csv_file`/`tensorboard_dir`,
+and `distributed.cache_dir`/`state_dir` must be relative paths without `..`
+because they resolve under `run.output_dir`. For intentionally external output
+paths, set `run.allow_external_paths: true`; otherwise move them under the run
+directory. Input paths (`data.text_path`, `data.token_memmap_path`, `dataset`)
+are not restricted.
 
-```text
-target_batch_size % micro_batch_size == 0
-```
+### Dimension/vocab/scheduler mismatches
 
-### Model dimensions invalid
+- `data.block_size` must be `<= model.max_seq_len`.
+- `data.vocab_size` must match `model.vocab_size` (omit it to default).
+- `model.head_dim` must be even for RoPE and `model.rope_base` finite positive.
+- An explicit `scheduler.max_steps` is preserved; omit it to follow the effective
+  run/data target. CLI `--max-steps` overrides the target and horizon.
 
-For the bundled model:
+### Malformed YAML/JSON
 
-- `n_kv_head` must divide `n_head`;
-- `d_model` must divide by `n_head`;
-- attention head dimension must be even for RoPE;
-- all dimensions must be positive.
+Errors report source path and line/column without tracebacks. `--config -`
+reads stdin; `--set key=value` overrides nested fields (values YAML-parsed) before
+validation.
 
-### Distributed repository missing
+## Training and precision issues
 
-Enabled DumbDiLoCo requires:
+### Unexpected precision (FP16 on CPU fell back to FP32)
 
-```yaml
-distributed:
-  enabled: true
-  repo_id: org/run
-```
+Unsupported mixed modes fall back to FP32 with a `RuntimeWarning` and
+`PrecisionPlan.fallback_reason`; `plan` lists it under warnings. CPU auto is
+FP32, MPS mixed modes are disabled, and CUDA auto prefers BF16 when the cached
+probe succeeds, else FP16 with `GradScaler`.
 
-### Role changed unexpectedly
+### Loss becomes NaN/Inf
 
-An enabled `single` role with a repository becomes `master`. Set `role: worker` explicitly on workers.
+By default Speedtronic does not synchronize per-step finite checks. Enable
+`optimizer.finite_check: true` to skip+log non-finite loss/gradient steps
+(`optimizer_step_skipped` events with `non_finite_loss`/`non_finite_gradient`)
+and abort after ten consecutive skips. Lower learning rate, fix data/labels, or
+inspect the first finite step.
 
-## Validation passes but training fails
+### Gradient accumulation looks wrong with padded batches
 
-`validate` checks schema and selected invariants only. It does not open files, build models, resolve hardware, or run data.
+By default microbatch losses are averaged equally across accumulation steps. Set
+`data.token_weighted_loss: true` to weight gradients by valid non-`-100` label
+counts. `speedtronic plan` shows the effective accumulation steps and tokens per
+step.
 
-Common structurally valid but unrunnable configurations:
+### CUDA OOM / compile fallback
 
-- missing `data.text_path`;
-- unknown custom model name;
-- model block size smaller than data block size;
-- data vocabulary inconsistent with model vocabulary;
-- requested unavailable CUDA/MPS device.
+Use smaller `micro_batch_size`/`block_size`, gradient checkpointing, or
+`precision.mode: fp32`/`bf16` as appropriate. `torch.compile` failures log and
+rerun eagerly; inspect the `compile` event. `ooo_backprop` is disabled when
+compile is enabled.
 
-## Model errors
+### Custom model errors
 
-### `unknown model`
+- Return a scalar loss, `{"loss": ...}`, or causal logits with compatible labels.
+- Raw 3-D logits without labels are rejected; they are not treated as a loss.
+- Dict batches are passed as `model(**batch)`; tuple batches as
+  `model(inputs, labels)`.
+- Labels follow Speedtronic's already-shifted contract (one next-token label per
+  input position). Do not shift labels a second time.
+- Register custom models with `register_model` in the same process.
 
-A custom model registered in one process is not automatically visible in a CLI process. Construct the runtime in the same process or add an application plugin import.
+## Data issues
 
-### `sequence length ... exceeds model block size`
+### Text dataset shuffle warning
 
-The reference model rejects inputs longer than `model.max_seq_len`. Keep:
+`TextFileTokenDataset` is an `IterableDataset`; `data.shuffle: true` warns and is
+ignored. Shuffle inside the stream or use `data.token_memmap_path` with map-style
+`shuffle: true` (deterministic seeded DataLoader generator).
 
-```text
-data.block_size <= model.max_seq_len
-```
+### Worker sharding and tokenizer boundaries
 
-for the bundled model.
+Text workers shard byte ranges (newline-aligned) and tokenize only their slice.
+The bundled `CharTokenizer` is safe across chunks; BPE/SentencePiece tokenizers
+can split merges at chunk boundaries. Pre-tokenize with `token_memmap_path` for
+fast O(1) random access and no worker tokenization.
 
-### Unexpected `input_ids`, `labels`, or `attention_mask`
+### Missing data file / synthetic disabled
 
-The trainer expands dictionary batches as keyword arguments. A custom model must accept the emitted keys or use a tuple batch/custom loader.
+`synthetic: false` requires `text_path`, `token_memmap_path`, or a serialized
+`dataset` path. Relative input paths resolve from the process working directory.
+`validate --check` and `plan` verify local paths exist.
 
-### Loss behaves incorrectly
+## Checkpoints and resume
 
-A bare tensor is treated as a direct loss. Return `{"logits": logits}` plus compatible labels or return a loss mapping when using 3-D output tensors.
+### Final loss is null after resume
 
-### Causal target appears shifted twice
+`max_steps` is an absolute global target; resuming at or beyond the target
+performs no updates (`final_loss=None`). This is expected.
 
-Speedtronic 2.0 consumes the already-shifted labels emitted by its datasets. If a custom model or dataset still shifts the same labels, align the contract to one next-token label per input position.
+### Checkpoint files and pointer
 
-## Data errors
+Checkpoints are written beneath `<output_dir>/<checkpoint.directory>` as
+`step_<12 digits>.pt` plus `latest.json`. Files use `0600`, directories `0700`,
+and atomic replacement. Loading chooses the highest valid step, confines pointer
+paths to the directory, and falls back to older checkpoints if the newest is
+corrupt. `speedtronic checkpoint list/inspect` shows steps and safe metadata.
 
-### `data loader produced no batches`
+### Resume mismatch or data position
 
-The complete loader pass yielded no items. Check:
+Resume skips already-consumed microbatches using persisted `data_progress` and
+warns (`resume_config_mismatch`) when optimizer, precision, or model config
+changed. Custom stateful IterableDatasets need their own deterministic replay;
+worker RNG uses a seeded DataLoader generator.
 
-- empty iterable dataset;
-- text file exists and is readable;
-- final stream behavior;
-- dataset filter removed all examples;
-- `drop_last` with a dataset smaller than one batch.
+### `latest.json` ignored / corrupt checkpoint
 
-### `data.dataset must ... exist`
-
-The configured serialized path is absent or is not a PyTorch Dataset.
-
-Never treat `.pt` datasets as arbitrary Python objects. They now load with `weights_only=True`; custom `Dataset` classes cannot be serialized this way. Pass a Dataset object programmatically or use a safe primitive/tensor file. Saving arbitrary pickle objects is rejected.
-
-### Duplicate text data with workers
-
-`TextFileTokenDataset` yields disjoint blocks per worker but still reads and tokenizes the full file in each worker. Use zero workers for CPU-bound tokenization or pre-shard/pre-tokenize large corpora.
-
-### Broken custom tokenizer
-
-The stream carries IDs, not raw text. Context-sensitive tokenizers can split merges at chunk boundaries. Use an incremental tokenizer or a whole-file preprocessing step.
-
-### Out-of-range token IDs
-
-The standard runtime passes `model.vocab_size` to the loader and ignores a separate `data.vocab_size`. Keep vocabularies aligned.
-
-## Runtime and precision errors
-
-### CUDA/MPS unavailable
-
-`resolve_device()` raises when an explicit backend is unavailable. Use `--device cpu` or `auto`.
-
-### Unexpected FP32 fallback
-
-Expected cases include:
-
-- auto on CPU/MPS;
-- explicit CPU FP16;
-- mixed precision on MPS;
-- unsupported CUDA BF16.
-
-The `train_start` event reports the resolved mode.
-
-### CPU BF16 failure
-
-Explicit CPU BF16 is not capability-checked. Use FP32 if the installed PyTorch/custom operators cannot run CPU autocast BF16.
-
-### Fused AdamW not used
-
-Fused construction is best-effort and may fail because the backend or shape combination is unsupported. The fallback to ordinary AdamW is silent unless the caller inspects the optimizer type.
-
-## Compilation
-
-### Compilation disabled automatically
-
-A compile event reports construction/runtime fallback. The run continues eagerly.
-
-### Model executes twice
-
-The compiled forward raised, then the trainer reran the same batch eagerly. Look for model side effects or an actual model error masked by the broad fallback.
-
-### `torch.compile` overhead on short runs
-
-Compilation cost can dominate a four-step smoke test. Keep `compile: false` for smoke runs.
-
-## Scheduler behavior
-
-### Run ends during warmup
-
-Set `scheduler.max_steps` and `warmup_steps` explicitly. A scheduler left at its default 1000 horizon follows the effective `run.max_steps` target so the schedule ends with training.
-
-### Logged LR is one step ahead
-
-The optimizer steps before the scheduler advances, and metrics read the post-scheduler LR.
-
-## GradScaler behavior
-
-On CUDA FP16, an overflow can cause `GradScaler` to skip the optimizer update. Speedtronic emits `optimizer_step_skipped` and continues without incrementing the global step, scheduler, or coordinator boundary. A sudden high loss or unchanged parameters around an early step can indicate this.
-
-## Checkpoint and resume
-
-### No checkpoint found
-
-Resume searches:
-
-```text
-<resolved output_dir>/<checkpoint.directory>/
-```
-
-Changing `--output-dir` changes the search location.
-
-A warning is logged and a new run starts.
-
-### Checkpoint is stale behind file scan
-
-If `latest.json` is missing, the manager chooses the highest valid filename. If the pointer is valid, it trusts the pointer.
-
-### Corrupt newest checkpoint
-
-`load_latest()` does not fall back to an older file after a corrupt selected checkpoint. Restore a known-good copy or point the directory to one.
-
-### Resume repeats data
-
-DataLoader position and worker state are not checkpointed. Expect approximate replay.
-
-### Final step not saved
-
-The trainer forces one final checkpoint after a successful fit if the final step falls off interval. A crash before the final save still leaves the last interval checkpoint.
-
-### Checkpoint shape mismatch
-
-Current config/model compatibility is not checked before `load_state_dict`. Ensure identical architecture and state keys.
-
-## Logging and integrations
-
-### No W&B/TensorBoard configuration
-
-`LoggingConfig` has no hooks field. Attach adapters programmatically.
-
-### TensorBoard file remains open
-
-Call `TensorboardHook.close()`.
-
-### W&B run does not finish
-
-The adapter has no public close method. Finish the run through the Wandb API or application lifecycle.
-
-### JSONL has concurrent writes
-
-The master outer thread and trainer can emit concurrently. `MetricLogger` serializes event emission, JSONL appends, and hook dispatch with a per-logger lock; hooks should still avoid blocking work.
+An invalid filename or path traversal in `latest.json` is ignored. Corrupt newest
+checkpoint triggers fallback to the next valid file. If all files fail, inspect
+with safe loading; do not unserialize untrusted pickles.
 
 ## DumbDiLoCo
 
-### Worker cannot find global metadata
+### Role/node_id required
 
-The master may not have bootstrapped yet, credentials may lack access, or the repository may be wrong. The worker continues locally and retries later.
+Enabled distributed mode needs explicit `role: master` or `worker` and a unique
+path-safe `node_id` (no separators, `.`, `..`). There is no username fallback.
 
-### Repeated slow retries
+### Placeholder or public repository
 
-Every exception, including 401/403 and 404, is retried with backoff. Verify repository/token configuration before waiting through repeated delays.
+`repo_id` placeholders (`org/run`, `your-org/your-run`) fail preflight. The master
+creates a private repository and verifies privacy via `repo_info`; public repos
+raise `HubPrivacyError` before publishing. Permanent auth/404/403 errors fail
+closed; transient errors retry with exponential backoff and log.
 
-### Corrupt delta warnings
+### Deltas skipped
 
-The master skips the file and retries it on later polls because invalid files are not marked processed. Remove or replace an unrecoverable remote file.
+The master logs and skips:
 
-### Delta key/shape mismatch
+- corrupt/unreadable safetensors;
+- key/shape mismatches;
+- non-finite values;
+- stale `base_outer_step` (not equal to current outer step);
+- duplicate `(node_id, local_step, base_outer_step)` identities;
+- malformed path/header combinations.
 
-All nodes must use the same floating-state key set and shapes. A custom architecture or version skew rejects the full delta.
+Uploads use immutable `global/step_<n>.safetensors` and `protocol_version: 3`
+metadata. `model_file` must match `global/(latest|step_<digits>).safetensors`.
 
-### No global update
+### Transports
 
-Check:
+Set `distributed.transport` to `huggingface` (default), `filesystem` (shared
+`repo_id` directory), `s3` (`bucket/prefix`, requires `speedtronic[s3]`), or
+`custom` (inject `hub=` in Python). Relative `cache_dir`/`state_dir` resolve under
+`run.output_dir`; caches are repo-scoped and private. Restart is refused while old
+worker threads are alive; wait for bounded shutdown or investigate stuck network
+calls.
 
-- delta was uploaded successfully;
-- `outer_step` increased;
-- `base_outer_step` and identities are valid;
-- one active master is running;
-- the worker is not stuck behind an invalid cache;
-- model state shapes match.
+### Local paths and private state
 
-### Repository grows continuously
+Coordinator state lives under `<output_dir>/<state_dir>/<node_id>/`; Hub cache
+under `<output_dir>/<cache_dir>/<repo-hash>/`. Both have private permissions.
+`resume` restores one bounded pending upload and the latest installed baseline.
 
-Expected in 3.0.0. Deltas are not deleted, global caches are not pruned, and all listed candidates are downloaded.
+## CLI and artifacts
 
-### Unexpected optimizer reset
+### Validate does not check model/data
 
-Optimizer state clears after a successful delta upload **or** global installation, not strictly at inner boundaries.
+Use `validate --check` or `plan`. Plain `validate` is schema/type/precedence
+normalization only and prints redacted config (`<redacted>` token placeholder).
 
-### Resume produces a large delta
+### Where are results and reports?
 
-Current startup/load ordering can pair a fresh global model with a checkpointed older baseline. Treat distributed resume as a known limitation and verify baseline/global step before training.
+CLI completion prints `artifacts:` with output dir, latest checkpoint, log/JSONL
+paths, `report.html`, and `run_manifest.json` when present. Use
+`--summary-json PATH` for a machine summary and `--quiet` to reduce console noise
+while keeping files.
 
-## v2 optimizer and systems issues
+### Benchmarks
 
-### Muon routes too few parameters
+`speedtronic bench` runs paired seeds in temporary directories with checkpoints
+disabled and logs quieted. It reports phase timings, throughput, memory, sync/
+fallback events, and optional MFU with `--peak-tflops`; fixed-step loss is not a
+convergence claim.
 
-Check the parameter role heuristic and tied weights. Embeddings, heads, norms,
-and biases intentionally remain on AdamW. A model can set
-`_speedtronic_optimizer_role` to make an explicit choice.
+### Docs site / PDF / skill
 
-### Muon fails on a sparse or complex gradient
+Run docs build as documented in [Testing](./testing): prebuild regenerates
+inventory, llms mirrors, and skill references. If `build_skill.py --check` or
+`generate_llms.py --check` reports stale files, regenerate them. PDF validation
+checks version/fingerprint/outline/tagging/links/font sizes and rejects stale or
+localhost-linked exports. Skill installation uses `speedtronic skill install`.
 
-Muon is defined for dense, real, floating-point 2-D matrices. Route sparse or
-complex parameters to AdamW or provide a custom optimizer.
-
-### OOO backprop does nothing
-
-`ooo_backprop` is a no-op on CPU and MPS. It is also disabled when
-`compile: true`, when fewer than two module stages are found, or when CUDA
-streams cannot be installed. Inspect the `ooo_backprop` event.
-
-### Shape warnings appear on CPU
-
-Automatic CPU profiles are quiet. An explicit `shape_validation.alignment`
-also needs `warn_on_cpu: true` to enable CPU benchmarking warnings. Set
-`alignment: none` to disable them.
-
-### Async delta is skipped
-
-A `delta_upload_skipped` event with `reason=upload_in_flight` means the
-one-slot queue is occupied. The next accepted boundary sends a cumulative
-delta. Increase `delta_upload_shutdown_timeout` only for controlled shutdown
-tests, not to make the inner loop block.
-
-### Async poll does not install a new global immediately
-
-Downloads are intentionally performed in the background and installed only at
-a training-thread boundary. Inspect `delta_upload` and `ooo_backprop`/`shape`
-events plus the outer-step metric.
-
-## Diagnostics
-
-For local issues, collect:
-
-```text
-resolved configuration
-device and precision plan
-start/target step
-checkpoint pointer
-first failing stack trace
-metric records
-exact model/data dimensions
-node role/ID/repository when distributed
-```
-
-Never collect or print token values. Share redacted configuration and filenames instead.
-
-Related: [Security and Limitations](./security-and-limitations), [Configuration](../reference/configuration), and [DumbDiLoCo](../distributed/overview).
+Related: [Configuration](../reference/configuration), [Checkpoints](../reference/checkpointing), [Security and Limitations](./security-and-limitations).

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
-from typing import BinaryIO, Callable
+from typing import Any, BinaryIO, Callable
 
 
 def ensure_private_dir(path: str | os.PathLike[str]) -> Path:
@@ -20,7 +20,7 @@ def ensure_private_dir(path: str | os.PathLike[str]) -> Path:
     return directory
 
 
-def atomic_write_with(path: str | os.PathLike[str], writer: Callable[[BinaryIO], None]) -> Path:
+def atomic_write_with(path: str | os.PathLike[str], writer: Callable[[BinaryIO], Any]) -> Path:
     """Write through an exclusive private temp file, fsync, then replace."""
 
     destination = Path(path)

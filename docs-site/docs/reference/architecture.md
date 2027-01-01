@@ -41,14 +41,16 @@ flowchart TD
 3. Resolve `auto`, CPU, CUDA, or MPS.
 4. Build the model through the process-global registry.
 5. Build the data source and DataLoader.
-6. Build AdamW, optionally probing fused mode.
+6. Build AdamW or hybrid Muon, optionally probing/using native cautious paths.
 7. Build a `LambdaLR` warmup/cosine or warmup/constant schedule.
-8. Resolve checkpoint paths under `run.output_dir`.
-9. Build the text/JSONL `MetricLogger`.
-10. Construct the DumbDiLoCo coordinator when enabled.
+8. Resolve checkpoint, logging, cache, and state paths under `run.output_dir` and create private directories.
+9. Build the `MetricLogger` (console tee + optional file/JSONL/CSV/hooks).
+10. Construct the DumbDiLoCo coordinator/transport when enabled.
 11. Compute the effective global step target.
 12. Construct the `Trainer`.
 13. Load the latest local checkpoint when resume was requested.
+
+Completed runtime runs write an offline `run_manifest.json` and `report.html` (when reporting is enabled).
 
 ## One global optimizer step
 
@@ -128,7 +130,7 @@ Capability-oriented features degrade rather than terminate local training:
 - unsupported fused AdamW construction falls back to regular AdamW;
 - `torch.compile` construction or runtime failure falls back to eager execution;
 - missing/failing gradient-checkpointing hooks log a warning;
-- Hub failures log and retry without terminating local training;
+- transient Hub failures retry with backoff and log; permanent errors on master setup/resume fail closed;
 - unsupported explicit mixed precision generally falls back to FP32, with the CPU BF16 caveat documented on the [precision page](./precision).
 
 ## Failure boundaries
@@ -141,17 +143,21 @@ Capability-oriented features degrade rather than terminate local training:
 | Metric hook error | Log warning and continue |
 | Compile failure | Disable compiled path and retry eagerly |
 | Fused AdamW failure | Use regular AdamW |
-| Hub transient/permanent error | Retry, log, and usually continue local training |
+| Hub transient error | Retry with backoff; log/continue local training |
+| Hub permanent/privacy error | Fail closed on master setup or permanent worker resume |
 | Resume with no checkpoint | Warn and start without restored state |
+| Non-finite loss/gradient (when `finite_check`) | Skip step, emit event, abort after 10 consecutive skips |
+| Resume config mismatch | Log warning and emit `resume_config_mismatch` |
 
-## v2 additions
+## v2/v3 additions
 
-- `optimizers.py` supplies role-aware Muon/AdamW routing, Newton–Schulz, Muon+, and cautious wrapping.
+- `optimizers.py` supplies role-aware Muon/AdamW routing, batched/optionally compiled Newton–Schulz, Muon+, separate LRs, and native cautious updates.
 - `shapes.py` validates effective batch/model dimensions before optimization.
 - `scheduling.py` assigns disjoint CUDA stage streams and falls back to sequential backward on CPU/MPS.
-- DumbDiLoCo now dispatches Hub work through bounded background I/O lanes.
+- DumbDiLoCo dispatches I/O through bounded background lanes and supports pluggable Hugging Face/filesystem/S3/custom transports with immutable versioned globals.
+- `plan.py`, `bench.py`, `report.py`, `schema.py`, and `skill_bundle.py` provide dry-run planning, paired benchmarks, offline reports, JSON Schema, and bundled Agent Skill installation.
 
-See the [v2 overview](/docs/v2) for the complete composition and compatibility notes.
+See the [v2 overview](/docs/v2) and [configuration reference](./configuration) for complete composition and compatibility notes.
 
 ## Source ownership
 

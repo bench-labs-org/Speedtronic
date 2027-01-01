@@ -34,7 +34,13 @@ class SyncTransport(Protocol):
     def global_metadata(self) -> GlobalMetadata | None: ...
     def download_global(self, local_path: Any, metadata: GlobalMetadata | None = None) -> Path: ...
     def publish_global(
-        self, state: dict[str, Any], *, outer_step: int, **kwargs: Any
+        self,
+        state: dict[str, Any],
+        *,
+        outer_step: int,
+        work_dir: Any = None,
+        updated_at: str | None = None,
+        metadata_extra: dict[str, str] | None = None,
     ) -> GlobalMetadata: ...
     def upload_delta(
         self,
@@ -43,8 +49,10 @@ class SyncTransport(Protocol):
         node_id: str,
         local_step: int,
         base_outer_step: int,
-        **kwargs: Any,
+        work_dir: Any = None,
+        metadata: dict[str, str] | None = None,
     ) -> str: ...
+    def add_collaborator(self, username: str, permission: str = "write") -> Any: ...
     def delta_paths(self) -> list[str]: ...
     def download(self, remote_path: str, local_path: Any = None) -> Path: ...
     def list_files(self) -> list[str]: ...
@@ -144,8 +152,8 @@ class RepositoryTransport:
         metadata_extra: dict[str, str] | None = None,
     ) -> GlobalMetadata:
         work_dir = ensure_private_dir(work_dir or self.cache_dir / "outgoing")
-        remote_model = "global/latest.safetensors"
-        local_model = work_dir / "latest.safetensors"
+        remote_model = f"global/step_{int(outer_step):012d}.safetensors"
+        local_model = work_dir / f"step_{int(outer_step):012d}.safetensors"
         save_safetensors(state, local_model)
         self.upload(local_model, remote_model)
         metadata = GlobalMetadata(
