@@ -61,14 +61,18 @@ runs it. Unknown config keys are **rejected** rather than ignored.
 ```bash
 pip install speedtronic
 
-# validate config (parses only; does not build the model or read data)
-speedtronic validate --config configs/smoke.yaml
+# write a runnable starter config (also: v2_smoke, diloco)
+speedtronic init --template smoke
 
-# run the shipped CPU smoke config
-speedtronic train --config configs/smoke.yaml --device cpu
+# validate config (parses only; does not build the model or read data)
+speedtronic validate --config smoke.yaml
+
+# run the CPU smoke config
+speedtronic train --config smoke.yaml --device cpu
 
 # exercise the v2 optimizer/systems path
-speedtronic train --config configs/v2_smoke.yaml --device cpu
+speedtronic init --template v2_smoke
+speedtronic train --config v2_smoke.yaml --device cpu
 ```
 
 Python equivalent:

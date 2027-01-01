@@ -58,9 +58,7 @@ def main() -> None:
     sidebars = SIDEBARS.read_text(encoding="utf-8")
 
     source_files = [
-        path
-        for path in sorted(SOURCE_ROOT.rglob("*.py"))
-        if "__pycache__" not in path.parts
+        path for path in sorted(SOURCE_ROOT.rglob("*.py")) if "__pycache__" not in path.parts
     ]
     for path in source_files:
         if relative(path) not in text:
@@ -71,7 +69,9 @@ def main() -> None:
             errors.append(f"test path missing from inventory: {relative(path)}")
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+                "test_"
+            ):
                 test_id = f"{path.stem}::{node.name}"
                 if test_id not in text:
                     errors.append(f"test missing from inventory: {test_id}")
@@ -108,7 +108,8 @@ def main() -> None:
         1
         for path in (REPO_ROOT / "tests").rglob("*.py")
         for node in ast.parse(path.read_text(encoding="utf-8")).body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name.startswith("test_")
     )
     print(f"coverage ok: {module_count} modules, {symbol_count} declarations, {test_count} tests")
 

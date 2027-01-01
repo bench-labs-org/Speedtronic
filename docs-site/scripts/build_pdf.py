@@ -26,10 +26,10 @@ import re
 import shutil
 import sys
 import time
-import tomllib
 from datetime import date
 from pathlib import Path
 
+import tomllib
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,10 +153,6 @@ def capture_page(page, route: str) -> tuple[str, str, int]:
     diagrams = wait_for_mermaid(page)
     article = page.locator("article").first
     body = article.inner_html()
-    title = page.evaluate(
-        "() => { const h = document.querySelector('article h1');"
-        " return h ? h.textContent.trim() : document.title; }"
-    )
     return route, body, diagrams
 
 
@@ -336,9 +332,7 @@ def build_html(
 
     body: list[str] = []
     for _, _, route, markup in pages:
-        body.append(
-            f'<section class="doc" id="page-{slugify(route)}">{markup}</section>'
-        )
+        body.append(f'<section class="doc" id="page-{slugify(route)}">{markup}</section>')
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -359,9 +353,9 @@ def build_html(
 </div>
 <div class="toc">
   <h2>Contents</h2>
-  <ol>{''.join(toc)}</ol>
+  <ol>{"".join(toc)}</ol>
 </div>
-{''.join(body)}
+{"".join(body)}
 </body></html>"""
 
 
@@ -484,9 +478,7 @@ def run(args) -> None:
         temp = BUILD / "__print.html"
 
         def render(target: Path, numbers: dict[str, int] | None) -> None:
-            temp.write_text(
-                build_html(pages, css_href, generated, numbers), encoding="utf-8"
-            )
+            temp.write_text(build_html(pages, css_href, generated, numbers), encoding="utf-8")
             page.goto(f"{BASE_URL}/__print.html", wait_until="load")
             page.emulate_media(media="print")
             page.wait_for_timeout(500)
@@ -499,7 +491,7 @@ def run(args) -> None:
                 tagged=True,
                 header_template=(
                     '<div style="font-size:8pt;width:100%;padding:0 16mm;color:#555;'
-                    "font-family:sans-serif;display:flex;justify-content:space-between;\">"
+                    'font-family:sans-serif;display:flex;justify-content:space-between;">'
                     f"<span>{TITLE}</span><span>Speedtronic {VERSION}</span></div>"
                 ),
                 footer_template=(

@@ -7,16 +7,34 @@ description: Install Speedtronic and run the bundled four-step CPU smoke configu
 
 # Local quickstart
 
-This path runs entirely from a source checkout. It uses synthetic data, does not download a model or dataset, and does not require Hugging Face credentials.
+This path uses synthetic data, does not download a model or dataset, and does
+not require Hugging Face credentials. The installed package is self-sufficient
+because `speedtronic init` writes starter configurations from bundled templates.
 
 ## Prerequisites
 
 - Python 3.10 or newer
 - PyTorch 2.1 or newer
-- A writable checkout
+- A writable working directory
 - For CPU-only installation, install an appropriate PyTorch CPU wheel first when needed
 
-## Install from source
+## Install and run from PyPI
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install speedtronic
+
+speedtronic init --template smoke
+speedtronic validate --config smoke.yaml
+speedtronic train --config smoke.yaml --device cpu
+```
+
+`speedtronic init` accepts `smoke`, `v2_smoke`, and `diloco`; use `--output`
+to choose a path and `--force` to overwrite an existing file.
+
+## Install from a source checkout
 
 ```bash
 cd /path/to/speedtronic
@@ -25,6 +43,8 @@ python3 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
 ```
+
+A source checkout also ships the templates under `configs/`.
 
 The package installs the `speedtronic` console command. The equivalent module entry point is:
 

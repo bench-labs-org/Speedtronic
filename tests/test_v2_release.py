@@ -18,6 +18,16 @@ def test_version_is_synchronized():
     assert metadata["project"]["version"] == __version__
 
 
+def test_cli_init_writes_bundled_template(tmp_path):
+    destination = tmp_path / "smoke.yaml"
+    assert main(["init", "--template", "smoke", "--output", str(destination)]) == 0
+    assert destination.read_text(encoding="utf-8") == (
+        Path(__file__).resolve().parents[1] / "configs" / "smoke.yaml"
+    ).read_text(encoding="utf-8")
+    assert main(["init", "--template", "smoke", "--output", str(destination)]) == 2
+    assert main(["init", "--template", "smoke", "--output", str(destination), "--force"]) == 0
+
+
 def test_cli_validate_redacts_configured_token(capsys, tmp_path):
     config = tmp_path / "secret.yaml"
     config.write_text(

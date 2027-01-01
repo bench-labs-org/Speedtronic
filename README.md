@@ -76,22 +76,26 @@ pip install -e '.[dev]'
 
 ## Quickstart (60 seconds)
 
-Train the bundled reference model on synthetic data (CPU-safe, no downloads):
+Install the package and write a starter configuration:
 
 ```bash
-speedtronic train --config configs/smoke.yaml
+pip install speedtronic
+speedtronic init --template smoke
+speedtronic validate --config smoke.yaml
+speedtronic train --config smoke.yaml --device cpu
 ```
 
 Exercise the v2 Muon/cautious/systems path on CPU:
 
 ```bash
-speedtronic train --config configs/v2_smoke.yaml
+speedtronic init --template v2_smoke
+speedtronic train --config v2_smoke.yaml --device cpu
 ```
 
-Validate a config without training:
+A source checkout also ships the same templates under `configs/`:
 
 ```bash
-speedtronic validate --config configs/smoke.yaml
+speedtronic train --config configs/smoke.yaml --device cpu
 ```
 
 ## PDF documentation

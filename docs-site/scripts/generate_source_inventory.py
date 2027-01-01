@@ -159,13 +159,16 @@ def generate_module(lines: list[str], path: Path) -> None:
 
 
 def generate_test_inventory(lines: list[str]) -> None:
-    lines.extend(["## Test modules", "", "Every test function defined by the repository is listed here.", ""])
+    lines.extend(
+        ["## Test modules", "", "Every test function defined by the repository is listed here.", ""]
+    )
     for path in iter_python_files(REPO_ROOT / "tests"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         functions = [
             node.name
             for node in tree.body
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test_")
         ]
         lines.append(f"### `{relative(path)}`")
         lines.append("")

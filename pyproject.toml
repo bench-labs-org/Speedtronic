@@ -74,6 +74,9 @@ where = ["src"]
 include = ["speedtronic*"]
 namespaces = false
 
+[tool.setuptools.package-data]
+speedtronic = ["templates/*.yaml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
