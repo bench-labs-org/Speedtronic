@@ -64,7 +64,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install Python documentation tools
-        run: python -m pip install -e ".[docs]" --no-deps && python -m playwright install --with-deps chromium
+        run: python -m pip install "playwright>=1.63,<2" "pymupdf>=1.28,<2" && python -m playwright install --with-deps chromium
       - name: Install documentation dependencies
         run: npm ci --prefix docs-site
       - name: Check generated Agent Skill references and versions

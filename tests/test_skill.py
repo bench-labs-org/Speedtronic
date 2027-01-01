@@ -49,7 +49,8 @@ def test_cli_skill_install_and_helper_scripts(tmp_path, capsys):
     installed_claude = tmp_path / ".claude/skills/speedtronic"
     assert (installed_agents / "SKILL.md").is_file()
     assert (installed_claude / "references/getting-started.md").is_file()
-    assert os.access(installed_agents / "scripts/validate_config.py", os.X_OK)
+    if os.name == "posix":
+        assert os.access(installed_agents / "scripts/validate_config.py", os.X_OK)
     assert main(["skill", "install", "--directory", str(tmp_path)]) == 2
     assert main(["skill", "install", "--directory", str(tmp_path), "--force"]) == 0
     assert main(["skill", "path"]) == 0
