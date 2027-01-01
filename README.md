@@ -401,6 +401,10 @@ Security model: trusted repository writers only. There is no node signature, Byz
 
 Every run logs `loss`, `lr`, `steps_per_sec`, `samples_per_sec`, `tokens_per_sec`, `progress`, `target_step`, `eta_s`, memory when available, shape warnings, OOO scheduling state, and — for DumbDiLoCo — outer step plus delta dispatch/upload/skip/global events. Output goes to stdout by default; `logging.file` tees a copy to disk, `logging.json_file` appends JSONL, and `logging.csv_file` writes CSV events. `metric_history_limit` bounds `TrainResult.metrics` (default 1000). Configure `tensorboard_dir`, `wandb_project`, `mlflow_experiment`, etc. in YAML or pass `MetricLogger(hooks=[...])` programmatically; all hooks receive a `finish()`/`close()` lifecycle at logger shutdown. Completed runs also write `run_manifest.json` and offline `report.html`.
 
+## Releasing to PyPI
+
+Tagged releases use PyPI Trusted Publishing through `.github/workflows/publish.yml` (no stored API token). Configure the PyPI pending publisher for project `speedtronic`: owner `bench-labs-org`, repository `Speedtronic`, workflow `publish.yml`, environment `pypi`. Then publish a GitHub Release or run the workflow manually with the release tag selected.
+
 ## Development
 
 ```bash

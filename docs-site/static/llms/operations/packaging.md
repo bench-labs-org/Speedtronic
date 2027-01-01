@@ -152,6 +152,26 @@ python -m venv /tmp/st-venv
 /tmp/st-venv/bin/speedtronic train --config smoke.yaml --device cpu --max-steps 1
 ```
 
+## PyPI Trusted Publishing
+
+The repository includes `.github/workflows/publish.yml`, which builds the sdist
+and wheel and publishes them with PyPI Trusted Publishing (OIDC) rather than a
+stored API token. Configure a PyPI **pending publisher** for project
+`speedtronic` with:
+
+| Field | Value |
+|---|---|
+| PyPI project name | `speedtronic` |
+| Owner | `bench-labs-org` |
+| Repository name | `Speedtronic` |
+| Workflow name | `publish.yml` |
+| Environment name | `pypi` |
+
+Then publish via a GitHub release publication event or manual
+`workflow_dispatch` (select the release tag as ref). The workflow requests
+`id-token: write`, builds/twine-checks distributions, and uploads `dist/*`.
+No PyPI API token is stored in repository secrets.
+
 ## Release artifacts
 
 `docs-site/scripts/package_release_artifacts.py` creates versioned PDFs (regular

@@ -91,6 +91,8 @@ All notable Speedtronic changes are documented here. The project follows
   majors, Node 24, docs build gates, and clean-wheel installation smoke tests.
 - Version is canonical in `src/speedtronic/_version.py` and consumed dynamically;
   docs/package/skill/PDF/CHANGELOG/versioned mirrors are synchronized by CI.
+- Added a PyPI Trusted Publishing release workflow (`publish.yml`, OIDC,
+  environment `pypi`) so future releases do not require stored API tokens.
 - Logging/checkpoint/distributed state and cache paths resolve under
   `run.output_dir` by default; relative paths without `..` are enforced.
 - README quickstart/PDF/skill/Python/CLI sections reorganized; `speedtronic init`
