@@ -261,6 +261,10 @@ def build_dataloader(
         "drop_last": bool(getattr(config, "drop_last", True)),
         "collate_fn": collate_batch,
     }
+    if shuffle:
+        generator = torch.Generator()
+        generator.manual_seed(int(getattr(config, "seed", 0) or 0))
+        kwargs["generator"] = generator
     if workers > 0:
         prefetch = getattr(config, "prefetch_factor", None) or 2
         kwargs["prefetch_factor"] = int(prefetch)

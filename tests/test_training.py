@@ -179,6 +179,59 @@ def test_trainer_rejects_unlabeled_raw_logits_as_loss():
         ).fit()
 
 
+def test_resume_skips_already_consumed_microbatches(tmp_path):
+    class ObservedModel(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.value = nn.Parameter(torch.tensor(0.0))
+
+        def forward(self, input_ids, labels=None, attention_mask=None):
+            self.seen = getattr(self, "seen", [])
+            self.seen.append(int(labels.item()))
+            return (self.value - labels.float().mean()) ** 2
+
+    config = SpeedtronicConfig.from_dict(
+        {
+            "run": {"max_steps": 2, "output_dir": str(tmp_path)},
+            "data": {"micro_batch_size": 1, "target_batch_size": 1},
+            "precision": {"mode": "fp32"},
+        }
+    )
+    batches = [
+        {"input_ids": torch.tensor([[index]]), "labels": torch.tensor([[index]])}
+        for index in range(4)
+    ]
+    manager = CheckpointManager(tmp_path / "checkpoints", every_steps=1, keep_last=10)
+    model = ObservedModel()
+    trainer = Trainer(
+        model,
+        torch.optim.SGD(model.parameters(), lr=0.01),
+        batches,
+        device="cpu",
+        config=config,
+        checkpoint_manager=manager,
+        max_steps=1,
+    )
+    trainer.fit()
+    state = manager.load_latest()
+    assert state is not None
+    assert state["data_progress"]["micro_batches"] == 1
+
+    resumed_model = ObservedModel()
+    resumed = Trainer(
+        resumed_model,
+        torch.optim.SGD(resumed_model.parameters(), lr=0.01),
+        batches,
+        device="cpu",
+        config=config,
+        checkpoint_manager=manager,
+        max_steps=2,
+    )
+    resumed.resume(state)
+    resumed.fit()
+    assert resumed_model.seen == [1]
+
+
 def test_runtime_builds_reference_model(tmp_path):
     config = SpeedtronicConfig.from_dict(
         {

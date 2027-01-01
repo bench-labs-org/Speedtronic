@@ -72,6 +72,8 @@ class CheckpointManager:
         self.enabled = enabled
         if self.every_steps <= 0:
             raise ValueError("every_steps must be positive")
+        if self.keep_last is not None and int(self.keep_last) <= 0:
+            raise ValueError("keep_last must be positive or None")
 
     def should_save(self, step: int) -> bool:
         return self.enabled and step > 0 and step % self.every_steps == 0
@@ -87,15 +89,28 @@ class CheckpointManager:
         return path
 
     def load_latest(self) -> dict[str, Any] | None:
-        path = self.latest_path()
-        if path is None:
+        candidates = list(reversed(self._checkpoint_paths()))
+        latest = self.latest_path()
+        if latest is not None and latest not in candidates:
+            candidates.insert(0, latest)
+        if not candidates:
             return None
-        state = safe_torch_load(path, map_location="cpu")
-        if not isinstance(state, dict):
-            raise CheckpointError(f"checkpoint {path} does not contain a state dictionary")
-        return state
+        last_error: Exception | None = None
+        for path in candidates:
+            try:
+                state = safe_torch_load(path, map_location="cpu")
+            except Exception as exc:
+                last_error = exc
+                continue
+            if isinstance(state, dict):
+                return state
+            last_error = CheckpointError(f"checkpoint {path} does not contain a state dictionary")
+        if last_error is not None:
+            raise last_error
+        return None
 
     def latest_path(self) -> Path | None:
+        candidates = self._checkpoint_paths()
         pointer = self.directory / "latest.json"
         if pointer.exists():
             try:
@@ -105,11 +120,18 @@ class CheckpointManager:
                     candidate = (self.directory / filename).resolve()
                     root = self.directory.resolve()
                     if candidate.parent == root and candidate.is_file():
-                        return candidate
+                        candidates.append(candidate)
             except (OSError, KeyError, ValueError, TypeError):
                 pass
-        candidates = self._checkpoint_paths()
-        return candidates[-1] if candidates else None
+        if not candidates:
+            return None
+
+        def step_of(path: Path) -> int:
+            match = re.fullmatch(r"step_(\d+)\.pt", path.name)
+            return int(match.group(1)) if match else -1
+
+        # Prefer the highest valid step even if the pointer is stale.
+        return max(candidates, key=lambda path: (step_of(path), str(path)))
 
     def _checkpoint_paths(self) -> list[Path]:
         if not self.directory.exists():

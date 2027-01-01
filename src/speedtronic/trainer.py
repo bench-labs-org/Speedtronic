@@ -87,6 +87,14 @@ class Trainer:
             else getattr(getattr(config, "run", None), "max_steps", 1000)
         )
         self.step = int(start_step)
+        self._micro_batches_consumed = self.step * self.accumulation_steps
+        generator = getattr(self.dataloader, "generator", None)
+        self._dataloader_initial_generator_state = None
+        if generator is not None:
+            try:
+                self._dataloader_initial_generator_state = generator.get_state().clone()
+            except Exception:
+                self._dataloader_initial_generator_state = None
         self.samples = 0
         self.tokens = 0
         self._active_model = self.model
@@ -346,6 +354,10 @@ class Trainer:
             "step": self.step,
             "samples": self.samples,
             "tokens": self.tokens,
+            "data_progress": {
+                "micro_batches": self._micro_batches_consumed,
+                "accumulation_steps": self.accumulation_steps,
+            },
             "config": _checkpoint_config(self.config),
             "rng": capture_rng_state(),
             "coordinator": self.coordinator.state_dict() if self.coordinator is not None else None,
@@ -370,6 +382,11 @@ class Trainer:
         self.step = int(state.get("step", self.step))
         self.samples = int(state.get("samples", self.samples))
         self.tokens = int(state.get("tokens", self.tokens))
+        progress = state.get("data_progress")
+        if isinstance(progress, dict) and "micro_batches" in progress:
+            self._micro_batches_consumed = int(progress["micro_batches"])
+        else:
+            self._micro_batches_consumed = self.step * self.accumulation_steps
         if self.coordinator is not None and state.get("coordinator") is not None:
             # Stage coordinator state before startup performs any remote read.
             # v2 coordinators can then preserve the model/baseline pair.
@@ -410,7 +427,15 @@ class Trainer:
         # resumed run idempotent instead of accidentally adding a second full
         # schedule on every invocation.
         target_step = max(self.step, step_limit)
+        generator = getattr(self.dataloader, "generator", None)
+        if generator is not None and self._dataloader_initial_generator_state is not None:
+            try:
+                generator.set_state(self._dataloader_initial_generator_state)
+            except Exception:
+                pass
         batches = infinite_batches(self.dataloader)
+        for _ in range(self._micro_batches_consumed):
+            next(batches)
         if self.step < target_step and self.coordinator is not None and not self._started:
             self.coordinator.start()
             self._started = True
@@ -445,6 +470,7 @@ class Trainer:
                 step_tokens = 0
                 for micro_index in range(self.accumulation_steps):
                     batch = next(batches)
+                    self._micro_batches_consumed += 1
                     size, tokens = self._batch_size_and_tokens(batch)
                     batch = self._move_batch(batch)
                     step_samples += size
