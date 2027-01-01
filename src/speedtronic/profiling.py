@@ -49,17 +49,23 @@ class MetricLogger:
         self._logger.setLevel(getattr(logging, self.level.upper(), logging.INFO))
         self._logger.propagate = False
         if not any(getattr(handler, "_speedtronic", False) for handler in self._logger.handlers):
-            handler: logging.Handler
+            formatter = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+            # Always keep console output; logging.file tees a copy to disk
+            # instead of silently replacing stdout.
+            console = logging.StreamHandler(self.stream or sys.stdout)
+            console.setFormatter(formatter)
+            console._speedtronic = True  # type: ignore[attr-defined]
+            self._logger.addHandler(console)
             if self.file:
                 Path(self.file).parent.mkdir(parents=True, exist_ok=True)
-                handler = logging.FileHandler(self.file, encoding="utf-8")
-            else:
-                handler = logging.StreamHandler(self.stream or sys.stdout)
-            handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(message)s"))
-            handler._speedtronic = True  # type: ignore[attr-defined]
-            self._logger.addHandler(handler)
+                file_handler = logging.FileHandler(self.file, encoding="utf-8")
+                file_handler.setFormatter(formatter)
+                file_handler._speedtronic = True  # type: ignore[attr-defined]
+                self._logger.addHandler(file_handler)
+        self._json_handle: TextIO | None = None
         if self.json_file:
             Path(self.json_file).parent.mkdir(parents=True, exist_ok=True)
+            self._json_handle = Path(self.json_file).open("a", encoding="utf-8")
         self.hooks = self.hooks or []
         self._start = time.perf_counter()
         self._emit_lock = threading.RLock()
@@ -69,6 +75,10 @@ class MetricLogger:
             self._emit_locked(event, payload)
 
     def _emit_locked(self, event: str, payload: Metric) -> None:
+        if event == "train_step" and self.every_steps > 1:
+            step = int(payload.get("step", 0))
+            if step % self.every_steps:
+                return
         safe = dict(payload)
         safe.setdefault("elapsed_s", time.perf_counter() - self._start)
         memory = safe.get("memory_bytes")
@@ -76,14 +86,10 @@ class MetricLogger:
             memory = memory_usage_bytes()
             if memory is not None:
                 safe["memory_bytes"] = memory
-        if event == "train_step" and self.every_steps > 1:
-            step = int(safe.get("step", 0))
-            if step % self.every_steps:
-                return
         self._logger.info("%s %s", event, _format_metrics(safe))
-        if self.json_file:
-            with Path(self.json_file).open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps({"event": event, **safe}, default=str) + "\n")
+        if self._json_handle is not None:
+            self._json_handle.write(json.dumps({"event": event, **safe}, default=str) + "\n")
+            self._json_handle.flush()
         for hook in self.hooks or []:
             try:
                 callback = getattr(hook, "on_event", None)
@@ -117,6 +123,10 @@ class MetricLogger:
                     if isinstance(handler, logging.FileHandler):
                         handler.close()
                     self._logger.removeHandler(handler)
+            if self._json_handle is not None:
+                self._json_handle.flush()
+                self._json_handle.close()
+                self._json_handle = None
 
 
 def _format_metrics(metrics: Metric) -> str:

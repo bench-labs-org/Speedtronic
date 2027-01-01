@@ -210,18 +210,21 @@ def validate_startup_shapes(
     if logger is not None:
         warning = getattr(logger, "warning", None)
         emit = getattr(logger, "emit", None)
+
+        def _message(item: ShapeWarning) -> str:
+            suggestion = f"; consider {item.suggested}" if item.suggested is not None else ""
+            return (
+                f"shape warning: {item.field}={item.value} is not a multiple of "
+                f"{item.alignment}{suggestion} ({item.reason})"
+            )
+
         for item in report.warnings:
-            if callable(warning):
-                warning(
-                    "shape warning: %s=%s is not a multiple of %s; consider %s (%s)",
-                    item.field,
-                    item.value,
-                    item.alignment,
-                    item.suggested,
-                    item.reason,
-                )
             if callable(emit):
-                emit("shape_warning", asdict(item))
+                payload = asdict(item)
+                payload["message"] = _message(item)
+                emit("shape_warning", payload)
+            elif callable(warning):
+                warning(_message(item))
         if callable(emit):
             emit(
                 "shape_profile",

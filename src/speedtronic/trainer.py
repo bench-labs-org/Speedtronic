@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Iterable, Protocol
 
@@ -422,7 +423,10 @@ class Trainer:
         self._start_samples = self.samples
         self._start_tokens = self.tokens
         final_loss: float | None = None
-        metrics: list[dict[str, Any]] = []
+        history_limit = int(
+            getattr(getattr(self.config, "logging", None), "metric_history_limit", 1000) or 1000
+        )
+        metrics: deque[dict[str, Any]] = deque(maxlen=max(1, history_limit))
         # ``max_steps`` is a global optimizer-step target, which makes a
         # resumed run idempotent instead of accidentally adding a second full
         # schedule on every invocation.
@@ -513,16 +517,19 @@ class Trainer:
                     if loss_total is not None
                     else None
                 )
+                elapsed_now = max(time.perf_counter() - started, 1e-9)
+                completed = self.step - start_step
+                remaining = max(target_step - self.step, 0)
                 metric = {
                     "step": self.step,
+                    "target_step": target_step,
+                    "progress": min(1.0, self.step / max(target_step, 1)),
+                    "eta_s": elapsed_now * remaining / max(completed, 1),
                     "loss": final_loss,
                     "lr": float(current_lr),
-                    "steps_per_sec": (self.step - start_step)
-                    / max(time.perf_counter() - started, 1e-9),
-                    "samples_per_sec": (self.samples - self._start_samples)
-                    / max(time.perf_counter() - started, 1e-9),
-                    "tokens_per_sec": (self.tokens - self._start_tokens)
-                    / max(time.perf_counter() - started, 1e-9),
+                    "steps_per_sec": completed / elapsed_now,
+                    "samples_per_sec": (self.samples - self._start_samples) / elapsed_now,
+                    "tokens_per_sec": (self.tokens - self._start_tokens) / elapsed_now,
                     "samples": self.samples,
                     "tokens": self.tokens,
                     "micro_batches": batch_count,
@@ -546,7 +553,7 @@ class Trainer:
             tokens=self.tokens,
             final_loss=final_loss,
             elapsed_s=elapsed,
-            metrics=metrics,
+            metrics=list(metrics),
         )
         self.logger.emit(
             "train_end", {"steps": self.step, "elapsed_s": elapsed, "loss": final_loss}

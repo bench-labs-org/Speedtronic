@@ -211,10 +211,13 @@ class LoggingConfig:
     file: str | None = None
     every_steps: int = 1
     json_file: str | None = None
+    metric_history_limit: int = 1000
 
     def __post_init__(self) -> None:
         if self.every_steps <= 0:
             raise ConfigError("logging.every_steps must be positive")
+        if self.metric_history_limit <= 0:
+            raise ConfigError("logging.metric_history_limit must be positive")
         self.level = self.level.upper()
 
 
