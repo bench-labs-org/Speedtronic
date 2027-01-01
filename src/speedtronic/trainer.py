@@ -223,7 +223,10 @@ class Trainer:
             raise TypeError(f"unsupported batch type: {type(batch)!r}")
         if isinstance(output, dict):
             if "loss" in output:
-                return output["loss"], output
+                loss = output["loss"]
+                if not isinstance(loss, torch.Tensor):
+                    raise TypeError("model output 'loss' must be a torch.Tensor")
+                return loss, output
             loss = self._loss_from_logits(output, batch)
             if loss is None:
                 raise ValueError("model output mapping must contain 'loss' or causal 'logits'")
@@ -233,11 +236,23 @@ class Trainer:
                 raise ValueError("model output tuple must start with a loss tensor")
             if output[0].ndim == 3:
                 loss = self._loss_from_logits(output[0], batch)
-                if loss is not None:
-                    return loss, {"logits": output[0], "loss": loss}
+                if loss is None:
+                    raise ValueError(
+                        "model returned 3-D logits without compatible labels; "
+                        "return a scalar loss or provide labels for causal loss inference"
+                    )
+                return loss, {"logits": output[0], "loss": loss}
             return output[0], {"loss": output[0]}
         if not isinstance(output, torch.Tensor):
             raise TypeError("model must return a loss tensor or a mapping with loss")
+        if output.ndim == 3:
+            loss = self._loss_from_logits(output, batch)
+            if loss is None:
+                raise ValueError(
+                    "model returned 3-D logits without compatible labels; "
+                    "return a scalar loss or provide labels for causal loss inference"
+                )
+            return loss, {"logits": output, "loss": loss}
         return output, {"loss": output}
 
     def _forward_with_compile_fallback(self, batch: Any) -> tuple[torch.Tensor, dict[str, Any]]:

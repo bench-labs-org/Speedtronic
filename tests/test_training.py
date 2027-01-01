@@ -1,3 +1,4 @@
+import pytest
 import torch
 from torch import nn
 
@@ -151,6 +152,31 @@ def test_repeated_fit_restarts_coordinator_lifecycle(tmp_path):
     trainer.fit(max_steps=2)
     assert coordinator.starts == 2
     assert coordinator.stops == 2
+
+
+def test_trainer_rejects_unlabeled_raw_logits_as_loss():
+    class RawLogits(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.logits = nn.Parameter(torch.zeros(2, 3, 4))
+
+        def forward(self, input_ids, labels=None, attention_mask=None):
+            return self.logits + 1.0
+
+    config = SpeedtronicConfig.from_dict(
+        {"data": {"micro_batch_size": 1, "target_batch_size": 1}, "precision": {"mode": "fp32"}}
+    )
+    model = RawLogits()
+    batches = [{"input_ids": torch.zeros(1, 3, dtype=torch.long)}]
+    with pytest.raises(ValueError, match="3-D logits"):
+        Trainer(
+            model,
+            torch.optim.SGD(model.parameters(), lr=0.1),
+            batches,
+            device="cpu",
+            config=config,
+            max_steps=1,
+        ).fit()
 
 
 def test_runtime_builds_reference_model(tmp_path):
