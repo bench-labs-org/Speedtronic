@@ -115,6 +115,23 @@ class RotaryEmbedding(nn.Module):
         return cos, sin
 
 
+def _build_attention_mask(
+    attention_mask: torch.Tensor,
+    batch: int,
+    seq_len: int,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> torch.Tensor:
+    if attention_mask.ndim != 2 or attention_mask.shape[:2] != (batch, seq_len):
+        raise ValueError("attention_mask must have shape (batch, sequence)")
+    attn_mask = torch.zeros((batch, 1, seq_len, seq_len), device=device, dtype=dtype)
+    key_valid = attention_mask.to(device=device, dtype=torch.bool)
+    attn_mask.masked_fill_(~key_valid[:, None, None, :], float("-inf"))
+    causal = torch.ones((seq_len, seq_len), device=device, dtype=torch.bool).triu(1)
+    attn_mask.masked_fill_(causal[None, None, :, :], float("-inf"))
+    return attn_mask
+
+
 class CausalSelfAttention(nn.Module):
     def __init__(self, config: GPTConfig) -> None:
         super().__init__()
@@ -133,6 +150,7 @@ class CausalSelfAttention(nn.Module):
         x: torch.Tensor,
         rope: RotaryEmbedding,
         attention_mask: torch.Tensor | None = None,
+        prepared_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         batch, seq_len, channels = x.shape
         q = self.q_proj(x).view(batch, seq_len, self.n_head, self.head_dim).transpose(1, 2)
@@ -147,15 +165,11 @@ class CausalSelfAttention(nn.Module):
             v = v.repeat_interleave(repeats, dim=1)
         # SDPA dispatches to flash, memory-efficient, or math kernels based on
         # the device and tensor shapes.  No hardware-specific package is needed.
-        attn_mask = None
-        if attention_mask is not None:
-            if attention_mask.ndim != 2 or attention_mask.shape[:2] != (batch, seq_len):
-                raise ValueError("attention_mask must have shape (batch, sequence)")
-            attn_mask = torch.zeros((batch, 1, seq_len, seq_len), device=x.device, dtype=q.dtype)
-            key_valid = attention_mask.to(device=x.device, dtype=torch.bool)
-            attn_mask.masked_fill_(~key_valid[:, None, None, :], float("-inf"))
-            causal = torch.ones((seq_len, seq_len), device=x.device, dtype=torch.bool).triu(1)
-            attn_mask.masked_fill_(causal[None, None, :, :], float("-inf"))
+        attn_mask = prepared_mask
+        if attn_mask is None and attention_mask is not None:
+            attn_mask = _build_attention_mask(attention_mask, batch, seq_len, x.device, q.dtype)
+        elif attn_mask is not None and attn_mask.dtype != q.dtype:
+            attn_mask = attn_mask.to(dtype=q.dtype)
         y = F.scaled_dot_product_attention(
             q,
             k,
@@ -199,21 +213,30 @@ class TransformerBlock(nn.Module):
         x: torch.Tensor,
         rope: RotaryEmbedding,
         attention_mask: torch.Tensor | None = None,
+        prepared_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if self.gradient_checkpointing and self.training and torch.is_grad_enabled():
             try:
-                return checkpoint(self._forward, x, rope, attention_mask, use_reentrant=False)
+                return checkpoint(
+                    self._forward,
+                    x,
+                    rope,
+                    attention_mask,
+                    prepared_mask,
+                    use_reentrant=False,
+                )
             except TypeError:  # pragma: no cover - PyTorch < 2.0 compatibility
-                return checkpoint(self._forward, x, rope, attention_mask)
-        return self._forward(x, rope, attention_mask)
+                return checkpoint(self._forward, x, rope, attention_mask, prepared_mask)
+        return self._forward(x, rope, attention_mask, prepared_mask)
 
     def _forward(
         self,
         x: torch.Tensor,
         rope: RotaryEmbedding,
         attention_mask: torch.Tensor | None = None,
+        prepared_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        x = x + self.dropout(self.attn(self.ln1(x), rope, attention_mask))
+        x = x + self.dropout(self.attn(self.ln1(x), rope, attention_mask, prepared_mask))
         return x + self.mlp(self.ln2(x))
 
 
@@ -291,8 +314,13 @@ class ReferenceTransformer(nn.Module):
             )
         x = self.transformer["wte"](input_ids)
         x = self.transformer["drop"](x)
+        prepared_mask = None
+        if attention_mask is not None:
+            prepared_mask = _build_attention_mask(
+                attention_mask, input_ids.shape[0], seq_len, x.device, x.dtype
+            )
         for block in self.transformer["h"]:
-            x = block(x, self.rope, attention_mask)
+            x = block(x, self.rope, attention_mask, prepared_mask)
         x = self.transformer["ln_f"](x)
         logits = self.lm_head(x)
         output = {"logits": logits}
@@ -309,14 +337,19 @@ class ReferenceTransformer(nn.Module):
                 shift_logits = logits[:, :-1, :].contiguous()
             else:
                 raise ValueError("labels must have sequence length or sequence length - 1")
-            if shift_labels.numel() == 0 or not torch.any(shift_labels != -100):
+            if shift_labels.numel() == 0:
                 output["loss"] = logits.sum() * 0.0
             else:
-                output["loss"] = F.cross_entropy(
-                    shift_logits.reshape(-1, shift_logits.size(-1)),
-                    shift_labels.reshape(-1),
+                shift_flat = shift_logits.reshape(-1, shift_logits.size(-1))
+                labels_flat = shift_labels.reshape(-1)
+                loss_sum = F.cross_entropy(
+                    shift_flat,
+                    labels_flat,
                     ignore_index=-100,
+                    reduction="sum",
                 )
+                valid_tokens = (labels_flat != -100).sum().clamp_min(1)
+                output["loss"] = loss_sum / valid_tokens
         return output
 
 

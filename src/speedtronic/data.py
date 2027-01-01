@@ -139,13 +139,18 @@ def collate_causal(batch: list[dict[str, torch.Tensor]]) -> dict[str, torch.Tens
     max_len = max(item["input_ids"].numel() for item in batch)
     input_ids = torch.full((len(batch), max_len), 0, dtype=torch.long)
     labels = torch.full((len(batch), max_len), -100, dtype=torch.long)
-    attention_mask = torch.zeros((len(batch), max_len), dtype=torch.bool)
+    has_padding = any(item["input_ids"].numel() != max_len for item in batch)
+    attention_mask = torch.ones((len(batch), max_len), dtype=torch.bool) if has_padding else None
     for row, item in enumerate(batch):
         length = item["input_ids"].numel()
         input_ids[row, :length] = item["input_ids"]
         labels[row, :length] = item["labels"]
-        attention_mask[row, :length] = True
-    return {"input_ids": input_ids, "labels": labels, "attention_mask": attention_mask}
+        if attention_mask is not None:
+            attention_mask[row, length:] = False
+    result = {"input_ids": input_ids, "labels": labels}
+    if attention_mask is not None:
+        result["attention_mask"] = attention_mask
+    return result
 
 
 def collate_batch(batch: list[Any]) -> Any:

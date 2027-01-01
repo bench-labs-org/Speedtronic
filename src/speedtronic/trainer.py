@@ -204,13 +204,18 @@ class Trainer:
             aligned_logits = logits[:, :-1]
         else:
             return None
-        if labels.numel() == 0 or not torch.any(labels != -100):
+        if labels.numel() == 0:
             return logits.sum() * 0.0
-        return F.cross_entropy(
-            aligned_logits.reshape(-1, aligned_logits.shape[-1]),
-            labels.reshape(-1),
+        logits_flat = aligned_logits.reshape(-1, aligned_logits.shape[-1])
+        labels_flat = labels.reshape(-1)
+        loss_sum = F.cross_entropy(
+            logits_flat,
+            labels_flat,
             ignore_index=-100,
+            reduction="sum",
         )
+        valid_tokens = (labels_flat != -100).sum().clamp_min(1)
+        return loss_sum / valid_tokens
 
     def _forward(self, batch: Any) -> tuple[torch.Tensor, dict[str, Any]]:
         if isinstance(batch, dict):
@@ -289,9 +294,9 @@ class Trainer:
         loss: torch.Tensor,
         final_microbatch: bool,
         loss_scale: float = 1.0,
-    ) -> float:
+    ) -> torch.Tensor:
         scaler = getattr(self, "_scaler", None)
-        loss_value = float(loss.detach().float().cpu())
+        loss_value = loss.detach()
         backward_loss = loss if loss_scale == 1.0 else loss * loss_scale
         if final_microbatch:
             if scaler is not None:
@@ -434,13 +439,14 @@ class Trainer:
         )
         try:
             while self.step < target_step:
-                loss_total = 0.0
+                loss_total: torch.Tensor | None = None
                 batch_count = 0
                 step_samples = 0
                 step_tokens = 0
                 for micro_index in range(self.accumulation_steps):
-                    batch = self._move_batch(next(batches))
+                    batch = next(batches)
                     size, tokens = self._batch_size_and_tokens(batch)
+                    batch = self._move_batch(batch)
                     step_samples += size
                     step_tokens += tokens
                     if self._ooo_scheduler is not None:
@@ -453,11 +459,12 @@ class Trainer:
                             self._ooo_scheduler.finish()
                     if loss.ndim != 0:
                         loss = loss.mean()
-                    loss_total += self._optimizer_step(
+                    loss_value = self._optimizer_step(
                         loss,
                         micro_index == self.accumulation_steps - 1,
                         loss_scale=1.0 / self.accumulation_steps,
                     )
+                    loss_total = loss_value if loss_total is None else loss_total + loss_value
                     batch_count += 1
                 if not self._last_step_applied:
                     self.logger.emit(
@@ -475,7 +482,11 @@ class Trainer:
                     if weights_replaced:
                         self._reset_inner_optimizer_if_needed()
                 current_lr = self.optimizer.param_groups[0].get("lr", 0.0)
-                final_loss = loss_total / self.accumulation_steps
+                final_loss = (
+                    float((loss_total / self.accumulation_steps).item())
+                    if loss_total is not None
+                    else None
+                )
                 metric = {
                     "step": self.step,
                     "loss": final_loss,
