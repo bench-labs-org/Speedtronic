@@ -167,14 +167,20 @@ def restore_rng_state(state: dict[str, Any] | None) -> None
 
 **Import path:** `speedtronic.cli`<br />
 **Purpose:** Command-line interface for Speedtronic..<br />
-**Lines:** 75
+**Lines:** 109
 
-**Imported modules:** `__future__.annotations`, `argparse`, `json`, `sys`, `typing.Sequence`, `.config.ConfigError`, `.config.SpeedtronicConfig`
+**Imported modules:** `__future__.annotations`, `argparse`, `json`, `sys`, `importlib.resources`, `pathlib.Path`, `typing.Sequence`, `.config.ConfigError`, `.config.SpeedtronicConfig`
 
 #### Function `_parser` {#api-speedtronic-cli-_parser}
 
 ```python
 def _parser() -> argparse.ArgumentParser
+```
+
+#### Function `_run_init` {#api-speedtronic-cli-_run_init}
+
+```python
+def _run_init(args: argparse.Namespace) -> int
 ```
 
 #### Function `main` {#api-speedtronic-cli-main}
@@ -187,7 +193,7 @@ def main(argv: Sequence[str] | None=None) -> int
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 75 |
+| constant/alias | `__all__` | 109 |
 
 
 ### `src/speedtronic/config.py`
@@ -630,7 +636,7 @@ def _jsonable(value: Any) -> Any
 
 **Import path:** `speedtronic.data`<br />
 **Purpose:** Dataset and dataloader utilities. The default data path is a small synthetic token stream so the project is usable immediately.<br />
-**Lines:** 274
+**Lines:** 279
 
 **Imported modules:** `__future__.annotations`, `collections.abc.Callable`, `collections.abc.Iterable`, `collections.abc.Iterator`, `pathlib.Path`, `typing.Any`, `torch`, `torch.utils.data.DataLoader`, `torch.utils.data.Dataset`, `torch.utils.data.IterableDataset`, `torch.utils.data.get_worker_info`, `.checkpoint.safe_torch_load`
 
@@ -759,7 +765,7 @@ explicitly supplied.
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `__all__` | 266 |
+| constant/alias | `__all__` | 271 |
 
 
 ### `src/speedtronic/distributed/__init__.py`
@@ -1628,7 +1634,7 @@ def close(self) -> None
 
 **Import path:** `speedtronic.model`<br />
 **Purpose:** Reference decoder-only transformer used by the examples and smoke tests..<br />
-**Lines:** 345
+**Lines:** 378
 
 **Imported modules:** `__future__.annotations`, `dataclasses.dataclass`, `typing.Any`, `torch`, `torch.nn`, `torch.nn.functional`, `torch.utils.checkpoint.checkpoint`, `.registry.register_model`
 
@@ -1709,6 +1715,12 @@ def __init__(self, head_dim: int, base: float=10000.0) -> None
 def forward(self, seq_len: int, device: torch.device, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]
 ```
 
+#### Function `_build_attention_mask` {#api-speedtronic-model-_build_attention_mask}
+
+```python
+def _build_attention_mask(attention_mask: torch.Tensor, batch: int, seq_len: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor
+```
+
 #### Class `CausalSelfAttention` {#api-speedtronic-model-CausalSelfAttention}
 
 ```python
@@ -1724,7 +1736,7 @@ def __init__(self, config: GPTConfig) -> None
 ##### Method `forward` {#api-speedtronic-model-CausalSelfAttention-forward}
 
 ```python
-def forward(self, x: torch.Tensor, rope: RotaryEmbedding, attention_mask: torch.Tensor | None=None) -> torch.Tensor
+def forward(self, x: torch.Tensor, rope: RotaryEmbedding, attention_mask: torch.Tensor | None=None, prepared_mask: torch.Tensor | None=None) -> torch.Tensor
 ```
 
 #### Class `SwiGLU` {#api-speedtronic-model-SwiGLU}
@@ -1760,13 +1772,13 @@ def __init__(self, config: GPTConfig) -> None
 ##### Method `forward` {#api-speedtronic-model-TransformerBlock-forward}
 
 ```python
-def forward(self, x: torch.Tensor, rope: RotaryEmbedding, attention_mask: torch.Tensor | None=None) -> torch.Tensor
+def forward(self, x: torch.Tensor, rope: RotaryEmbedding, attention_mask: torch.Tensor | None=None, prepared_mask: torch.Tensor | None=None) -> torch.Tensor
 ```
 
 ##### Method `_forward` {#api-speedtronic-model-TransformerBlock-_forward}
 
 ```python
-def _forward(self, x: torch.Tensor, rope: RotaryEmbedding, attention_mask: torch.Tensor | None=None) -> torch.Tensor
+def _forward(self, x: torch.Tensor, rope: RotaryEmbedding, attention_mask: torch.Tensor | None=None, prepared_mask: torch.Tensor | None=None) -> torch.Tensor
 ```
 
 #### Class `ReferenceTransformer` {#api-speedtronic-model-ReferenceTransformer}
@@ -1805,12 +1817,12 @@ def forward(self, input_ids: torch.Tensor, labels: torch.Tensor | None=None, att
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `GPT` | 324 |
-| constant/alias | `Transformer` | 325 |
-| constant/alias | `ReferenceModel` | 326 |
-| constant/alias | `GPTModel` | 327 |
-| constant/alias | `TransformerConfig` | 328 |
-| constant/alias | `__all__` | 331 |
+| constant/alias | `GPT` | 357 |
+| constant/alias | `Transformer` | 358 |
+| constant/alias | `ReferenceModel` | 359 |
+| constant/alias | `GPTModel` | 360 |
+| constant/alias | `TransformerConfig` | 361 |
+| constant/alias | `__all__` | 364 |
 
 
 ### `src/speedtronic/module_utils.py`
@@ -2604,11 +2616,18 @@ Inspect effective shapes and return non-fatal efficiency warnings.
 | constant/alias | `__all__` | 238 |
 
 
+### `src/speedtronic/templates/__init__.py`
+
+**Import path:** `speedtronic.templates`<br />
+**Purpose:** No module docstring.<br />
+**Lines:** 0
+
+
 ### `src/speedtronic/trainer.py`
 
 **Import path:** `speedtronic.trainer`<br />
 **Purpose:** Architecture-neutral training loop..<br />
-**Lines:** 543
+**Lines:** 554
 
 **Imported modules:** `__future__.annotations`, `time`, `dataclasses.dataclass`, `typing.Any`, `typing.Iterable`, `typing.Protocol`, `torch`, `torch.nn.functional`, `.checkpoint.CheckpointManager`, `.checkpoint.capture_rng_state`, `.checkpoint.restore_rng_state`, `.data.infinite_batches`, `.precision.PrecisionPlan`, `.precision.autocast_context`, `.precision.make_grad_scaler`, `.precision.resolve_precision`, `.profiling.MetricLogger`, `.scheduling.StageStreamScheduler`, `.shapes.ShapeReport`, `.shapes.validate_startup_shapes`
 
@@ -2747,7 +2766,7 @@ def _batch_size_and_tokens(batch: Any) -> tuple[int, int]
 ##### Method `_optimizer_step` {#api-speedtronic-trainer-Trainer-_optimizer_step}
 
 ```python
-def _optimizer_step(self, loss: torch.Tensor, final_microbatch: bool, loss_scale: float=1.0) -> float
+def _optimizer_step(self, loss: torch.Tensor, final_microbatch: bool, loss_scale: float=1.0) -> torch.Tensor
 ```
 
 ##### Method `_reset_inner_optimizer_if_needed` {#api-speedtronic-trainer-Trainer-_reset_inner_optimizer_if_needed}
@@ -2784,7 +2803,7 @@ def _compiled_model(self) -> torch.nn.Module
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| class attribute | `train` | 519 |
+| class attribute | `train` | 530 |
 
 #### Function `_checkpoint_config` {#api-speedtronic-trainer-_checkpoint_config}
 
@@ -2802,16 +2821,16 @@ class _AutoPrecision
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| class attribute | `mode` | 535 |
-| class attribute | `dtype` | 536 |
+| class attribute | `mode` | 546 |
+| class attribute | `dtype` | 547 |
 
 **Module constants and aliases**
 
 | Kind | Symbol | Line |
 |---|---:|---:|
-| constant/alias | `TrainingEngine` | 539 |
-| constant/alias | `SpeedtronicTrainer` | 540 |
-| constant/alias | `__all__` | 543 |
+| constant/alias | `TrainingEngine` | 550 |
+| constant/alias | `SpeedtronicTrainer` | 551 |
+| constant/alias | `__all__` | 554 |
 
 
 ## Test modules
@@ -2908,6 +2927,7 @@ Every test function defined by the repository is listed here.
 ### `tests/test_v2_release.py`
 
 - `test_v2_release::test_version_is_synchronized`
+- `test_v2_release::test_cli_init_writes_bundled_template`
 - `test_v2_release::test_cli_validate_redacts_configured_token`
 - `test_v2_release::test_quoted_boolean_config_values_are_rejected`
 - `test_v2_release::test_v2_config_serializes_all_new_sections`
