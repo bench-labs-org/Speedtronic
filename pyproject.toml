@@ -34,7 +34,7 @@ dependencies = [
   "safetensors>=0.4",
   "PyYAML>=6.0",
   "numpy>=1.24",
-  "huggingface-hub>=0.23",
+  "huggingface-hub>=1.26",
 ]
 
 [project.urls]

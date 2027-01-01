@@ -10,6 +10,7 @@ from typing import Any
 
 import torch
 
+from ._io import ensure_private_dir
 from .checkpoint import CheckpointManager
 from .config import SpeedtronicConfig
 from .data import build_dataloader
@@ -62,11 +63,19 @@ def build_scheduler(
     return torch.optim.lr_scheduler.LambdaLR(optimizer, factor)
 
 
-def build_logger(config: SpeedtronicConfig) -> MetricLogger:
+def resolve_run_path(base: Path, value: str | os.PathLike[str]) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else base / path
+
+
+def build_logger(config: SpeedtronicConfig, *, base_dir: str | Path | None = None) -> MetricLogger:
+    base = Path(base_dir) if base_dir is not None else Path(str(config.run.output_dir))
+    file_name = config.logging.file
+    json_name = config.logging.json_file
     return MetricLogger(
         level=config.logging.level,
-        file=config.logging.file,
-        json_file=config.logging.json_file,
+        file=str(resolve_run_path(base, file_name)) if file_name else None,
+        json_file=str(resolve_run_path(base, json_name)) if json_name else None,
         every_steps=config.logging.every_steps,
     )
 
@@ -90,6 +99,7 @@ def build_runtime(
         config.run.max_steps = int(max_steps)
         config.scheduler.max_steps = int(max_steps)
     output_dir = Path(str(config.run.output_dir))
+    ensure_private_dir(output_dir)
     seed_everything(config.run.seed)
     resolved_device = resolve_device(device or config.run.device)
     precision = resolve_precision(config.precision, resolved_device)
@@ -100,16 +110,14 @@ def build_runtime(
         pin_memory_device=resolved_device.type == "cuda",
         vocab_size=config.model.vocab_size,
     )
-    checkpoint_directory = Path(config.checkpoint.directory)
-    if not checkpoint_directory.is_absolute():
-        checkpoint_directory = output_dir / checkpoint_directory
+    checkpoint_directory = resolve_run_path(output_dir, config.checkpoint.directory)
     checkpoint_manager = CheckpointManager(
         checkpoint_directory,
         every_steps=config.checkpoint.every_steps,
         keep_last=config.checkpoint.keep_last,
         enabled=config.checkpoint.enabled,
     )
-    logger = build_logger(config)
+    logger = build_logger(config, base_dir=output_dir)
     shape_report: ShapeReport = validate_startup_shapes(
         config, model, resolved_device, precision, logger=logger
     )
@@ -117,13 +125,13 @@ def build_runtime(
     scheduler = build_scheduler(optimizer, config)
     coordinator = None
     if config.distributed.enabled:
-        state_directory = Path(config.distributed.state_dir)
-        if not state_directory.is_absolute():
-            state_directory = output_dir / state_directory
+        state_directory = resolve_run_path(output_dir, config.distributed.state_dir)
+        cache_directory = resolve_run_path(output_dir, config.distributed.cache_dir)
         coordinator = DumbDiLoCoCoordinator(
             config.distributed,
             model,
             state_dir=state_directory,
+            cache_dir=cache_directory,
             logger=logger,
         )
     effective_max_steps = int(max_steps) if max_steps is not None else config.effective_max_steps

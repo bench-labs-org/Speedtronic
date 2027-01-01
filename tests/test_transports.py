@@ -115,7 +115,7 @@ def test_coordinator_selects_configured_transport(tmp_path):
                 "role": "worker",
                 "repo_id": str(tmp_path / "shared"),
                 "node_id": "node-a",
-                "cache_dir": str(tmp_path / "cache"),
+                "cache_dir": "cache",
                 "inner_steps": 1,
                 "async_delta_upload": False,
                 "async_global_poll": False,
@@ -123,7 +123,9 @@ def test_coordinator_selects_configured_transport(tmp_path):
         }
     )
     model = torch.nn.Linear(2, 2)
-    coordinator = DumbDiLoCoCoordinator(config, model, state_dir=tmp_path / "state")
+    coordinator = DumbDiLoCoCoordinator(
+        config, model, state_dir=tmp_path / "state", cache_dir=tmp_path / "cache"
+    )
     assert isinstance(coordinator.hub, FilesystemTransport)
 
 

@@ -9,11 +9,11 @@ import re
 import shutil
 import tempfile
 import time
-import uuid
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable
 
+from .._io import atomic_write_text, ensure_private_dir, secure_copy
 from .tensors import save_safetensors
 
 
@@ -76,15 +76,20 @@ def _repo_cache_key(repo_id: str) -> str:
 
 
 def _safe_remote_path(remote_path: str) -> str:
-    path = Path(str(remote_path))
+    raw = str(remote_path)
     if (
-        path.is_absolute()
-        or ".." in path.parts
-        or "\\" in str(remote_path)
-        or "\x00" in str(remote_path)
+        not raw
+        or "\x00" in raw
+        or "\\" in raw
+        or raw.startswith("/")
+        or PureWindowsPath(raw).is_absolute()
+        or PureWindowsPath(raw).drive
     ):
         raise HubError(f"unsafe remote path: {remote_path!r}")
-    return path.as_posix()
+    parts = raw.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise HubError(f"unsafe remote path: {remote_path!r}")
+    return PurePosixPath(*parts).as_posix()
 
 
 def _check_global_model_file(remote_path: str) -> None:
@@ -118,14 +123,20 @@ class HubClient:
         self.repo_id = repo_id
         self.token = token
         cache_root = Path(cache_dir or Path.home() / ".cache" / "speedtronic" / "hub")
-        self.cache_dir = cache_root / _repo_cache_key(repo_id)
-        self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.cache_dir = ensure_private_dir(cache_root / _repo_cache_key(repo_id))
         self.retry_initial = retry_initial
         self.retry_max = retry_max
         self.retry_attempts = retry_attempts
         self.sleeper = sleeper
         self._api = api
         self._hf_hub_download = None
+
+    def _cache_path(self, *parts: str) -> Path:
+        candidate = self.cache_dir.joinpath(*parts).resolve()
+        root = self.cache_dir.resolve()
+        if candidate != root and root not in candidate.parents:
+            raise HubError(f"cache path escapes cache directory: {parts!r}")
+        return candidate
 
     @property
     def api(self) -> Any:
@@ -260,9 +271,9 @@ class HubClient:
         destination = (
             Path(local_path)
             if local_path is not None
-            else self.cache_dir / "downloads" / remote_path
+            else self._cache_path("downloads", remote_path)
         )
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(destination.parent)
         temp_dir = Path(tempfile.mkdtemp(prefix="speedtronic-download-", dir=self.cache_dir))
         try:
 
@@ -300,7 +311,7 @@ class HubClient:
                 return Path(result)
 
             downloaded = self._retry(f"download {remote_path}", operation)
-            shutil.copy2(downloaded, destination)
+            secure_copy(downloaded, destination)
             return destination
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -309,32 +320,23 @@ class HubClient:
         remote_path = _safe_remote_path(remote_path)
         if not self.file_exists(remote_path):
             return default
-        local = self.cache_dir / "json" / remote_path
+        local = self._cache_path("json", remote_path)
         self.download(remote_path, local)
         return json.loads(local.read_text(encoding="utf-8"))
 
     def write_json(self, remote_path: str, value: Any) -> None:
         remote_path = _safe_remote_path(remote_path)
-        local = self.cache_dir / "outgoing" / remote_path
-        local.parent.mkdir(parents=True, exist_ok=True)
-        temporary = local.with_name(f".{local.name}.tmp-{os.getpid()}-{uuid.uuid4().hex}")
-        try:
-            temporary.write_text(
-                json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-            )
-            os.replace(temporary, local)
-        finally:
-            temporary.unlink(missing_ok=True)
+        local = self._cache_path("outgoing", remote_path)
+        atomic_write_text(local, json.dumps(value, indent=2, sort_keys=True) + "\n")
         self.upload(local, remote_path)
-        cached = self.cache_dir / "json" / remote_path
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(local, cached)
+        cached = self._cache_path("json", remote_path)
+        atomic_write_text(cached, local.read_text(encoding="utf-8"))
 
     def global_metadata(self) -> GlobalMetadata | None:
         try:
             value = self.read_json("global/step_count.json", default=None)
         except HubUnavailable:
-            cached = self.cache_dir / "json" / "global" / "step_count.json"
+            cached = self._cache_path("json", "global", "step_count.json")
             if not cached.exists():
                 raise
             value = json.loads(cached.read_text(encoding="utf-8"))
@@ -361,8 +363,7 @@ class HubClient:
         updated_at: str | None = None,
         metadata_extra: dict[str, str] | None = None,
     ) -> GlobalMetadata:
-        work_dir = Path(work_dir or self.cache_dir / "outgoing")
-        work_dir.mkdir(parents=True, exist_ok=True)
+        work_dir = ensure_private_dir(work_dir or self.cache_dir / "outgoing")
         remote_model = "global/latest.safetensors"
         local_model = work_dir / "latest.safetensors"
         save_safetensors(state, local_model)

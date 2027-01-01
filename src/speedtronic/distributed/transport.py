@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import uuid
 from pathlib import Path
 from typing import Any, Protocol
 
+from .._io import atomic_write_text, ensure_private_dir, secure_copy
 from .hub import (
     GlobalMetadata,
     HubClient,
@@ -66,8 +65,14 @@ class RepositoryTransport:
         self.repo_id = str(repo_id)
         self.token = token
         cache_root = Path(cache_dir or Path.home() / ".cache" / "speedtronic" / "hub")
-        self.cache_dir = cache_root / _repo_cache_key(self.repo_id)
-        self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.cache_dir = ensure_private_dir(cache_root / _repo_cache_key(self.repo_id))
+
+    def _cache_path(self, *parts: str) -> Path:
+        candidate = self.cache_dir.joinpath(*parts).resolve()
+        root = self.cache_dir.resolve()
+        if candidate != root and root not in candidate.parents:
+            raise HubError(f"cache path escapes cache directory: {parts!r}")
+        return candidate
 
     def create_repo(self, *, private: bool = True) -> Any:
         raise NotImplementedError
@@ -97,32 +102,23 @@ class RepositoryTransport:
         remote_path = _safe_remote_path(remote_path)
         if not self.file_exists(remote_path):
             return default
-        local = self.cache_dir / "json" / remote_path
+        local = self._cache_path("json", remote_path)
         self.download(remote_path, local)
         return json.loads(local.read_text(encoding="utf-8"))
 
     def write_json(self, remote_path: str, value: Any) -> None:
         remote_path = _safe_remote_path(remote_path)
-        local = self.cache_dir / "outgoing" / remote_path
-        local.parent.mkdir(parents=True, exist_ok=True)
-        temporary = local.with_name(f".{local.name}.tmp-{os.getpid()}-{uuid.uuid4().hex}")
-        try:
-            temporary.write_text(
-                json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-            )
-            os.replace(temporary, local)
-        finally:
-            temporary.unlink(missing_ok=True)
+        local = self._cache_path("outgoing", remote_path)
+        atomic_write_text(local, json.dumps(value, indent=2, sort_keys=True) + "\n")
         self.upload(local, remote_path)
-        cached = self.cache_dir / "json" / remote_path
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(local, cached)
+        cached = self._cache_path("json", remote_path)
+        atomic_write_text(cached, local.read_text(encoding="utf-8"))
 
     def global_metadata(self) -> GlobalMetadata | None:
         try:
             value = self.read_json("global/step_count.json", default=None)
         except HubUnavailable:
-            cached = self.cache_dir / "json" / "global" / "step_count.json"
+            cached = self._cache_path("json", "global", "step_count.json")
             if not cached.exists():
                 raise
             value = json.loads(cached.read_text(encoding="utf-8"))
@@ -147,8 +143,7 @@ class RepositoryTransport:
         updated_at: str | None = None,
         metadata_extra: dict[str, str] | None = None,
     ) -> GlobalMetadata:
-        work_dir = Path(work_dir or self.cache_dir / "outgoing")
-        work_dir.mkdir(parents=True, exist_ok=True)
+        work_dir = ensure_private_dir(work_dir or self.cache_dir / "outgoing")
         remote_model = "global/latest.safetensors"
         local_model = work_dir / "latest.safetensors"
         save_safetensors(state, local_model)
@@ -174,8 +169,7 @@ class RepositoryTransport:
         work_dir: str | os.PathLike[str] | None = None,
         metadata: dict[str, str] | None = None,
     ) -> str:
-        work_dir = Path(work_dir or self.cache_dir / "outgoing")
-        work_dir.mkdir(parents=True, exist_ok=True)
+        work_dir = ensure_private_dir(work_dir or self.cache_dir / "outgoing")
         remote = f"nodes/{node_id}/delta_{int(local_step)}.safetensors"
         local = work_dir / f"{node_id}_delta_{int(local_step)}.safetensors"
         all_metadata = {
@@ -241,13 +235,7 @@ class FilesystemTransport(RepositoryTransport):
         if not local_path.exists():
             raise FileNotFoundError(local_path)
         destination = self._destination(remote_path)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        temporary = destination.with_name(f".{destination.name}.tmp-{uuid.uuid4().hex}")
-        try:
-            shutil.copy2(local_path, temporary)
-            os.replace(temporary, destination)
-        finally:
-            temporary.unlink(missing_ok=True)
+        secure_copy(local_path, destination)
         return destination
 
     def download(self, remote_path: str, local_path: str | os.PathLike[str] | None = None) -> Path:
@@ -257,15 +245,9 @@ class FilesystemTransport(RepositoryTransport):
         destination = (
             Path(local_path)
             if local_path is not None
-            else self.cache_dir / "downloads" / _safe_remote_path(remote_path)
+            else self._cache_path("downloads", _safe_remote_path(remote_path))
         )
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        temporary = destination.with_name(f".{destination.name}.tmp-{uuid.uuid4().hex}")
-        try:
-            shutil.copy2(source, temporary)
-            os.replace(temporary, destination)
-        finally:
-            temporary.unlink(missing_ok=True)
+        secure_copy(source, destination)
         return destination
 
 
@@ -362,26 +344,31 @@ class S3Transport(RepositoryTransport):
         destination = (
             Path(local_path)
             if local_path is not None
-            else self.cache_dir / "downloads" / _safe_remote_path(remote_path)
+            else self._cache_path("downloads", _safe_remote_path(remote_path))
         )
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(destination.parent)
         try:
             self.client.download_file(self.bucket, self._key(remote_path), str(destination))
         except Exception as exc:
             if self._is_not_found(exc):
                 raise HubUnavailable(f"S3 repository has no file: {remote_path}") from exc
             raise HubUnavailable(f"S3 download failed: {exc}") from exc
+        try:
+            os.chmod(destination, 0o600)
+        except OSError:  # pragma: no cover
+            pass
         return destination
 
 
-def build_transport(config: Any) -> SyncTransport:
+def build_transport(config: Any, *, cache_dir: Any | None = None) -> SyncTransport:
     """Build the configured DumbDiLoCo transport."""
 
     transport = str(getattr(config, "transport", "huggingface")).lower()
     repo_id = getattr(config, "repo_id", None)
     if not repo_id:
         raise ValueError("distributed.repo_id is required for the selected transport")
-    cache_dir = getattr(config, "cache_dir", None)
+    if cache_dir is None:
+        cache_dir = getattr(config, "cache_dir", None)
     token = getattr(config, "token", None)
     if transport == "huggingface":
         return HubClient(

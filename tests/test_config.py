@@ -58,12 +58,19 @@ def test_distributed_role_and_node_id_are_required():
 
 
 def test_secret_can_be_redacted_for_serialization(tmp_path: Path):
+    from dataclasses import asdict
+
     config = SpeedtronicConfig.from_dict({"distributed": {"token": "secret", "repo_id": "org/run"}})
-    assert config.to_dict()["distributed"]["token"] == "secret"
-    assert config.to_dict(redact_secrets=True)["distributed"]["token"] == "<redacted>"
+    assert "secret" not in repr(config)
+    assert "secret" not in repr(asdict(config))
+    assert config.to_dict()["distributed"]["token"] == "<redacted>"
+    assert config.to_dict(redact_secrets=False)["distributed"]["token"] == "secret"
     path = tmp_path / "redacted.yaml"
     config.save(path)
-    assert "secret" not in path.read_text(encoding="utf-8")
+    saved = path.read_text(encoding="utf-8")
+    assert "secret" not in saved
+    assert "<redacted>" not in saved
+    assert SpeedtronicConfig.load(path).distributed.token is None
 
 
 def test_explicit_scheduler_horizon_is_preserved_and_data_target_syncs():

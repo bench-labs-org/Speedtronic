@@ -12,8 +12,8 @@ import json
 import os
 import re
 import types
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
-from pathlib import Path
+from dataclasses import InitVar, asdict, dataclass, field, fields, is_dataclass
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Mapping, TypeVar, Union, get_args, get_origin, get_type_hints
 
 try:  # PyYAML is a runtime dependency, but keep import errors useful.
@@ -272,7 +272,7 @@ class DistributedConfig:
     outer_lr: float = 0.7
     outer_momentum: float = 0.9
     repo_id: str | None = None
-    token: str | None = None
+    token: InitVar[str | None] = None
     cache_dir: str = ".speedtronic/hub"
     state_dir: str = ".speedtronic/diloco"
     retry_initial: float = 1.0
@@ -285,7 +285,13 @@ class DistributedConfig:
     delta_upload_shutdown_timeout: float = 5.0
     async_global_poll: bool = True
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, token: str | None = None) -> None:
+        if token is not None:
+            if not isinstance(token, str):
+                raise ConfigError("distributed.token must be a string or null")
+            if not token.strip():
+                raise ConfigError("distributed.token must be non-empty when set")
+        self._token = token
         self.transport = str(self.transport).strip().lower()
         self.mode = str(self.mode).lower()
         self.role = str(self.role).lower()
@@ -342,6 +348,14 @@ class DistributedConfig:
             raise ConfigError("distributed.repo_id is required for DumbDiLoCo")
 
 
+# Keep the token out of dataclass fields so repr(), asdict(), and accidental
+# serialization never expose a credential.
+DistributedConfig.token = property(  # type: ignore[attr-defined]
+    lambda self: self._token,
+    lambda self, value: setattr(self, "_token", value),
+)
+
+
 @dataclass
 class RunConfig:
     name: str = "speedtronic-run"
@@ -350,12 +364,15 @@ class RunConfig:
     max_steps: int = 1000
     output_dir: str | None = None
     log_every: int | None = None
+    allow_external_paths: bool = False
 
     def __post_init__(self) -> None:
         if self.max_steps <= 0:
             raise ConfigError("run.max_steps must be positive")
         if self.log_every is not None and self.log_every <= 0:
             raise ConfigError("run.log_every must be positive")
+        if not isinstance(self.allow_external_paths, bool):
+            raise ConfigError("run.allow_external_paths must be a boolean")
         if self.output_dir is not None and not str(self.output_dir).strip():
             raise ConfigError("run.output_dir must be a non-empty path when set")
 
@@ -363,6 +380,23 @@ class RunConfig:
 def _output_dir_for(name: str) -> str:
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(name).strip()).strip("-.") or "run"
     return f"runs/{slug}"
+
+
+def _validate_relative_output_path(value: str, label: str) -> None:
+    text = str(value)
+    if not text.strip() or "\x00" in text:
+        raise ConfigError(f"{label} must be a non-empty path")
+    if (
+        text.startswith(("/", "\\"))
+        or PureWindowsPath(text).is_absolute()
+        or PureWindowsPath(text).drive
+    ):
+        raise ConfigError(
+            f"{label} must be relative to run.output_dir unless run.allow_external_paths is true"
+        )
+    parts = PurePosixPath(text.replace("\\", "/")).parts
+    if ".." in parts:
+        raise ConfigError(f"{label} must not contain '..' unless run.allow_external_paths is true")
 
 
 @dataclass
@@ -398,6 +432,16 @@ class SpeedtronicConfig:
             self.data.seed = self.run.seed
         if self.run.output_dir is None:
             self.run.output_dir = _output_dir_for(self.run.name)
+        if not self.run.allow_external_paths:
+            for label, value in (
+                ("checkpoint.directory", self.checkpoint.directory),
+                ("logging.file", self.logging.file),
+                ("logging.json_file", self.logging.json_file),
+                ("distributed.cache_dir", self.distributed.cache_dir),
+                ("distributed.state_dir", self.distributed.state_dir),
+            ):
+                if value is not None:
+                    _validate_relative_output_path(str(value), label)
         if self.run.log_every is not None and self.logging.every_steps == 1:
             self.logging.every_steps = self.run.log_every
         if self.scheduler.max_steps is None:
@@ -433,13 +477,18 @@ class SpeedtronicConfig:
             raise ConfigError("distributed.repo_id is required")
         return self
 
-    def to_dict(self, *, redact_secrets: bool = False) -> dict[str, Any]:
+    def to_dict(self, *, redact_secrets: bool = True) -> dict[str, Any]:
         result = _jsonable(asdict(self))
-        if redact_secrets and result.get("distributed", {}).get("token"):
-            result["distributed"]["token"] = "<redacted>"
+        distributed = result.get("distributed")
+        if distributed is not None:
+            token = self.distributed.token
+            if redact_secrets:
+                distributed["token"] = "<redacted>" if token else None
+            else:
+                distributed["token"] = token
         return result
 
-    def to_yaml(self, *, redact_secrets: bool = False) -> str:
+    def to_yaml(self, *, redact_secrets: bool = True) -> str:
         if yaml is None:  # pragma: no cover
             raise RuntimeError("PyYAML is required to serialize YAML")
         return yaml.safe_dump(self.to_dict(redact_secrets=redact_secrets), sort_keys=False)
@@ -448,14 +497,17 @@ class SpeedtronicConfig:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         # Config files are intended to be version-controlled; never persist a
-        # Hub token accidentally.  Use HF_TOKEN or inject the token at runtime.
+        # Hub token or a redaction placeholder.  Use HF_TOKEN or inject the
+        # token at runtime.
+        data = self.to_dict(redact_secrets=False)
+        if isinstance(data.get("distributed"), dict):
+            data["distributed"]["token"] = None
         if path.suffix.lower() in {".yaml", ".yml"}:
-            path.write_text(self.to_yaml(redact_secrets=True), encoding="utf-8")
+            if yaml is None:  # pragma: no cover
+                raise RuntimeError("PyYAML is required to serialize YAML")
+            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
         else:
-            path.write_text(
-                json.dumps(self.to_dict(redact_secrets=True), indent=2) + "\n",
-                encoding="utf-8",
-            )
+            path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         return path
 
     @classmethod
@@ -611,6 +663,14 @@ def load_yaml_config(path: str | os.PathLike[str]) -> SpeedtronicConfig:
 T = TypeVar("T")
 
 
+def _config_field_names(cls: type[Any]) -> set[str]:
+    names = {item.name for item in fields(cls)}
+    for name, annotation in get_type_hints(cls).items():
+        if isinstance(annotation, InitVar):
+            names.add(name)
+    return names
+
+
 def _validate_instance_types(instance: Any, cls: type[Any], path: str) -> None:
     """Reject wrong scalar types instead of truthy string coercion."""
     hints = get_type_hints(cls)
@@ -706,23 +766,25 @@ def _build_dataclass(cls: type[T], value: Any, path: str) -> T:
     _reject_unknown(value, cls, path)
     hints = get_type_hints(cls)
     kwargs: dict[str, Any] = {}
-    for f in fields(cls):
-        if f.name not in value:
+    for name in _config_field_names(cls):
+        if name not in value:
             continue
-        item = value[f.name]
-        annotation = hints.get(f.name, Any)
+        item = value[name]
+        annotation = hints.get(name, Any)
+        if isinstance(annotation, InitVar):
+            annotation = annotation.type
         if is_dataclass(annotation) and isinstance(item, Mapping):
-            kwargs[f.name] = _build_dataclass(annotation, item, f"{path}.{f.name}")
+            kwargs[name] = _build_dataclass(annotation, item, f"{path}.{name}")
         else:
-            _validate_value(item, annotation, f"{path}.{f.name}")
-            kwargs[f.name] = item
+            _validate_value(item, annotation, f"{path}.{name}")
+            kwargs[name] = item
     result = cls(**kwargs)
     _validate_instance_types(result, cls, path)
     return result
 
 
 def _reject_unknown(value: Mapping[str, Any], cls: type[Any], path: str) -> None:
-    allowed = {f.name for f in fields(cls)}
+    allowed = _config_field_names(cls)
     unknown = set(value) - allowed
     if unknown:
         prefix = f"{path}: " if path else ""

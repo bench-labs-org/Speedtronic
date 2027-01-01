@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import threading
 import time
@@ -57,15 +58,28 @@ class MetricLogger:
             console._speedtronic = True  # type: ignore[attr-defined]
             self._logger.addHandler(console)
             if self.file:
-                Path(self.file).parent.mkdir(parents=True, exist_ok=True)
-                file_handler = logging.FileHandler(self.file, encoding="utf-8")
+                log_path = Path(self.file)
+                log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                os.close(descriptor)
+                try:
+                    os.chmod(log_path, 0o600)
+                except OSError:  # pragma: no cover
+                    pass
+                file_handler = logging.FileHandler(log_path, encoding="utf-8")
                 file_handler.setFormatter(formatter)
                 file_handler._speedtronic = True  # type: ignore[attr-defined]
                 self._logger.addHandler(file_handler)
         self._json_handle: TextIO | None = None
         if self.json_file:
-            Path(self.json_file).parent.mkdir(parents=True, exist_ok=True)
-            self._json_handle = Path(self.json_file).open("a", encoding="utf-8")
+            json_path = Path(self.json_file)
+            json_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            descriptor = os.open(json_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.chmod(json_path, 0o600)
+            except OSError:  # pragma: no cover
+                pass
+            self._json_handle = os.fdopen(descriptor, "a", encoding="utf-8")
         self.hooks = self.hooks or []
         self._start = time.perf_counter()
         self._emit_lock = threading.RLock()

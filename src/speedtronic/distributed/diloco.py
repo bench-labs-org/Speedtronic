@@ -13,6 +13,7 @@ from typing import Any
 
 import torch
 
+from .._io import ensure_private_dir
 from .hub import GlobalMetadata, HubPrivacyError, HubUnavailable
 from .outer import MasterOuterLoop
 from .tensors import compute_pseudo_gradient, cpu_state_dict, load_safetensors
@@ -62,6 +63,7 @@ class DumbDiLoCoCoordinator:
         *,
         hub: Any | None = None,
         state_dir: str | Path | None = None,
+        cache_dir: str | Path | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         if isinstance(config, dict):
@@ -90,12 +92,21 @@ class DumbDiLoCoCoordinator:
         self.inner_steps = int(config.inner_steps)
         self.poll_interval = float(config.poll_interval)
         self.logger = logger or LOGGER
-        self.hub = hub if hub is not None else build_transport(config)
+        self.hub = (
+            hub
+            if hub is not None
+            else build_transport(
+                config,
+                cache_dir=cache_dir
+                if cache_dir is not None
+                else getattr(config, "cache_dir", None),
+            )
+        )
         state_root = Path(state_dir or config.state_dir)
         # Keep per-node local metadata and caches separate when several nodes
         # share a filesystem (the Hub namespace is the only shared resource).
-        self.state_dir = state_root / self.node_id
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(state_root)
+        self.state_dir = ensure_private_dir(state_root / self.node_id)
         self._lock = threading.RLock()
         self._started = False
         self._stopped = False

@@ -566,13 +566,38 @@ class Trainer:
         return self._active_model
 
 
+def _scrub_secrets(value: Any) -> Any:
+    if isinstance(value, dict):
+        cleaned: dict[Any, Any] = {}
+        for key, item in value.items():
+            lower = str(key).lower()
+            if (
+                lower == "token"
+                or lower.endswith("_token")
+                or "secret" in lower
+                or "password" in lower
+            ):
+                cleaned[key] = "<redacted>" if item else None
+            else:
+                cleaned[key] = _scrub_secrets(item)
+        return cleaned
+    if isinstance(value, list):
+        return [_scrub_secrets(item) for item in value]
+    return value
+
+
 def _checkpoint_config(config: Any) -> Any:
     if not hasattr(config, "to_dict"):
         return None
     try:
-        return config.to_dict(redact_secrets=True)
+        return _scrub_secrets(config.to_dict(redact_secrets=True))
     except TypeError:
-        return config.to_dict()
+        try:
+            return _scrub_secrets(config.to_dict())
+        except Exception:
+            return None
+    except Exception:
+        return None
 
 
 class _AutoPrecision:
