@@ -474,19 +474,20 @@ def build_v2_optimizer(
     trainable = list({id(parameter): parameter for parameter in trainable}.values())
     if not trainable:
         raise ValueError("model has no trainable parameters")
-    routing = route_parameters(model)
-    muon_params = [parameter for _, parameter in routing.muon]
-    adamw_params = [parameter for _, parameter in routing.adamw]
-    if muon_params:
+    if name == "adamw":
+        # Plain AdamW is the v1-compatible path and must own the complete
+        # parameter set.  Hybrid routing exists only for the GLOBAL Muon mode.
+        muon_params: list[torch.Tensor] = []
+        adamw_params: list[torch.Tensor] = trainable
+    else:
+        routing = route_parameters(model)
+        muon_params = [parameter for _, parameter in routing.muon]
+        adamw_params = [parameter for _, parameter in routing.adamw]
         # Remove duplicate IDs that can arise from aliases and role heuristics.
-        muon_params = list({id(parameter): parameter for parameter in muon_params}.values())
-    if adamw_params:
-        adamw_params = list({id(parameter): parameter for parameter in adamw_params}.values())
-    if name == "adamw" and not adamw_params:
-        # v1 AdamW must remain usable for models whose entire parameter set
-        # consists of 2-D matrices; never construct an empty optimizer.
-        adamw_params = trainable
-        muon_params = []
+        if muon_params:
+            muon_params = list({id(parameter): parameter for parameter in muon_params}.values())
+        if adamw_params:
+            adamw_params = list({id(parameter): parameter for parameter in adamw_params}.values())
 
     lr = float(optimizer_config.lr)
     betas = tuple(float(value) for value in optimizer_config.betas)

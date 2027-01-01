@@ -5,6 +5,8 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 test environment
     import tomli as tomllib
 
+import pytest
+
 from speedtronic import SpeedtronicConfig, __version__
 from speedtronic.cli import main
 
@@ -26,6 +28,23 @@ def test_cli_validate_redacts_configured_token(capsys, tmp_path):
     output = capsys.readouterr().out
     assert "super-secret" not in output
     assert "<redacted>" in output
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"compile": "false"},
+        {"gradient_checkpointing": "false"},
+        {"ooo_backprop": "false"},
+        {"data": {"shuffle": "false"}},
+        {"checkpoint": {"resume": "false"}},
+        {"distributed": {"enabled": "false", "repo_id": "org/run"}},
+        {"optimizer": {"name": "muon", "muon_plus": "false"}},
+    ],
+)
+def test_quoted_boolean_config_values_are_rejected(payload):
+    with pytest.raises(ValueError, match="boolean"):
+        SpeedtronicConfig.from_dict(payload)
 
 
 def test_v2_config_serializes_all_new_sections():

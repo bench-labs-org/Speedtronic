@@ -104,6 +104,17 @@ def test_hybrid_optimizer_updates_both_branches_and_scheduler():
     assert len(optimizer.state) >= 2
 
 
+def test_adamw_owns_every_trainable_parameter():
+    model = ReferenceTransformer(
+        vocab_size=64, block_size=8, n_layer=1, n_head=4, n_kv_head=2, d_model=32, d_ff=64
+    )
+    config = SpeedtronicConfig.from_dict({"optimizer": {"name": "adamw"}})
+    optimizer = build_optimizer(model, config, torch.device("cpu"))
+    owned = {id(p) for group in optimizer.param_groups for p in group["params"]}
+    trainable = {id(p) for p in model.parameters() if p.requires_grad}
+    assert owned == trainable
+
+
 def test_adamw_never_builds_an_empty_optimizer_for_all_linear_model():
     model = nn.Linear(4, 3, bias=False)
     config = SpeedtronicConfig.from_dict({"optimizer": {"name": "adamw"}})

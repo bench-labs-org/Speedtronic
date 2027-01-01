@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import json
 import os
+import types
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
-from typing import Any, Mapping, TypeVar
+from typing import Any, Mapping, TypeVar, Union, get_args, get_origin, get_type_hints
 
 try:  # PyYAML is a runtime dependency, but keep import errors useful.
     import yaml
@@ -350,11 +351,12 @@ class SpeedtronicConfig:
     ooo_streams: int = 4
 
     def __post_init__(self) -> None:
+        _validate_instance_types(self, type(self), "")
         if self.run.max_steps <= 0:
             raise ConfigError("run.max_steps must be positive")
         if not isinstance(self.ooo_backprop, bool):
             raise ConfigError("ooo_backprop must be a boolean")
-        if not 1 <= int(self.ooo_streams) <= 8:
+        if not 1 <= self.ooo_streams <= 8:
             raise ConfigError("ooo_streams must be between 1 and 8")
         if self.distributed.enabled and self.distributed.role == "single":
             self.distributed.role = "worker" if not self.distributed.repo_id else "master"
@@ -488,13 +490,22 @@ class SpeedtronicConfig:
             optimizer_value[alias] = values.pop(alias)
             values["optimizer"] = optimizer_value
         _reject_unknown(values, cls, "")
-        gradient_value = bool(values.pop("gradient_checkpointing", False))
-        ooo_value = bool(values.pop("ooo_backprop", False))
-        ooo_streams = int(values.pop("ooo_streams", 4))
+        gradient_value = values.pop("gradient_checkpointing", False)
+        ooo_value = values.pop("ooo_backprop", False)
+        ooo_streams = values.pop("ooo_streams", 4)
         compile_value = values.pop("compile", False)
         if isinstance(compile_value, Mapping):
             _reject_unknown(compile_value, _CompileSection, "compile")
-            compile_value = bool(compile_value.get("enabled", False))
+            compile_value = compile_value.get("enabled", False)
+        for label, item in (
+            ("gradient_checkpointing", gradient_value),
+            ("compile", compile_value),
+            ("ooo_backprop", ooo_value),
+        ):
+            if not isinstance(item, bool):
+                raise ConfigError(f"{label} must be a boolean (got {item!r})")
+        if not isinstance(ooo_streams, int) or isinstance(ooo_streams, bool):
+            raise ConfigError(f"ooo_streams must be an integer (got {ooo_streams!r})")
 
         config_types = {
             "run": RunConfig,
@@ -567,6 +578,83 @@ def load_yaml_config(path: str | os.PathLike[str]) -> SpeedtronicConfig:
 T = TypeVar("T")
 
 
+def _validate_instance_types(instance: Any, cls: type[Any], path: str) -> None:
+    """Reject wrong scalar types instead of truthy string coercion."""
+    hints = get_type_hints(cls)
+    for item in fields(cls):
+        if not hasattr(instance, item.name):
+            continue
+        value = getattr(instance, item.name)
+        label = f"{path}.{item.name}" if path else item.name
+        _validate_value(value, hints.get(item.name, Any), label)
+
+
+def _validate_value(value: Any, annotation: Any, path: str) -> None:
+    if annotation is Any:
+        return
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    if origin in (Union, types.UnionType):
+        if value is None and type(None) in args:
+            return
+        errors = []
+        for candidate in [item for item in args if item is not type(None)]:
+            try:
+                _validate_value(value, candidate, path)
+                return
+            except ConfigError as exc:
+                errors.append(str(exc))
+        detail = errors[0] if errors else "does not match the declared type"
+        raise ConfigError(f"{path} has invalid type: {detail}")
+    if origin in (list,):
+        if not isinstance(value, list):
+            raise ConfigError(f"{path} must be a list (got {value!r})")
+        if args:
+            for index, item in enumerate(value):
+                _validate_value(item, args[0], f"{path}[{index}]")
+        return
+    if origin in (tuple,):
+        if not isinstance(value, (list, tuple)):
+            raise ConfigError(f"{path} must be a list/tuple (got {value!r})")
+        if len(args) > 1 and args[-1] is not Ellipsis and len(value) != len(args):
+            raise ConfigError(f"{path} must contain {len(args)} values")
+        for index, item in enumerate(value):
+            expected = args[min(index, len(args) - 1)] if args else Any
+            if expected is Ellipsis:
+                break
+            _validate_value(item, expected, f"{path}[{index}]")
+        return
+    if origin in (dict,):
+        if not isinstance(value, Mapping):
+            raise ConfigError(f"{path} must be a mapping (got {value!r})")
+        if len(args) == 2:
+            for key, item in value.items():
+                _validate_value(key, args[0], f"{path}.key")
+                _validate_value(item, args[1], f"{path}.{key}")
+        return
+    if is_dataclass(annotation):
+        if not isinstance(value, annotation):
+            raise ConfigError(f"{path} must be a {annotation.__name__} mapping")
+        _validate_instance_types(value, annotation, path)
+        return
+    if annotation is bool:
+        if not isinstance(value, bool):
+            raise ConfigError(f"{path} must be a boolean (got {value!r})")
+        return
+    if annotation is int:
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ConfigError(f"{path} must be an integer (got {value!r})")
+        return
+    if annotation is float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ConfigError(f"{path} must be a number (got {value!r})")
+        return
+    if annotation is str:
+        if not isinstance(value, str):
+            raise ConfigError(f"{path} must be a string (got {value!r})")
+        return
+
+
 @dataclass
 class _CompileSection:
     enabled: bool = False
@@ -574,6 +662,7 @@ class _CompileSection:
 
 def _build_dataclass(cls: type[T], value: Any, path: str) -> T:
     if is_dataclass(value) and isinstance(value, cls):
+        _validate_instance_types(value, cls, path)
         return value
     if value is None:
         return cls()
@@ -582,16 +671,21 @@ def _build_dataclass(cls: type[T], value: Any, path: str) -> T:
     if not isinstance(value, Mapping):
         raise ConfigError(f"{path} must be a mapping")
     _reject_unknown(value, cls, path)
+    hints = get_type_hints(cls)
     kwargs: dict[str, Any] = {}
     for f in fields(cls):
         if f.name not in value:
             continue
         item = value[f.name]
-        if is_dataclass(f.type) and isinstance(item, Mapping):
-            kwargs[f.name] = _build_dataclass(f.type, item, f"{path}.{f.name}")
+        annotation = hints.get(f.name, Any)
+        if is_dataclass(annotation) and isinstance(item, Mapping):
+            kwargs[f.name] = _build_dataclass(annotation, item, f"{path}.{f.name}")
         else:
+            _validate_value(item, annotation, f"{path}.{f.name}")
             kwargs[f.name] = item
-    return cls(**kwargs)
+    result = cls(**kwargs)
+    _validate_instance_types(result, cls, path)
+    return result
 
 
 def _reject_unknown(value: Mapping[str, Any], cls: type[Any], path: str) -> None:
