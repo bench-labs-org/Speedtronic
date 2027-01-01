@@ -13,9 +13,10 @@ from typing import Any
 
 import torch
 
-from .hub import GlobalMetadata, HubClient, HubPrivacyError
+from .hub import GlobalMetadata, HubPrivacyError
 from .outer import MasterOuterLoop
 from .tensors import compute_pseudo_gradient, cpu_state_dict, load_safetensors
+from .transport import build_transport
 
 LOGGER = logging.getLogger("speedtronic.diloco")
 
@@ -59,7 +60,7 @@ class DumbDiLoCoCoordinator:
         config: Any,
         model: torch.nn.Module,
         *,
-        hub: HubClient | None = None,
+        hub: Any | None = None,
         state_dir: str | Path | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
@@ -86,18 +87,7 @@ class DumbDiLoCoCoordinator:
         self.inner_steps = int(config.inner_steps)
         self.poll_interval = float(config.poll_interval)
         self.logger = logger or LOGGER
-        self.hub = (
-            hub
-            if hub is not None
-            else HubClient(
-                config.repo_id,
-                token=config.token,
-                cache_dir=config.cache_dir,
-                retry_initial=config.retry_initial,
-                retry_max=config.retry_max,
-                retry_attempts=config.retry_attempts,
-            )
-        )
+        self.hub = hub if hub is not None else build_transport(config)
         state_root = Path(state_dir or config.state_dir)
         # Keep per-node local metadata and caches separate when several nodes
         # share a filesystem (the Hub namespace is the only shared resource).

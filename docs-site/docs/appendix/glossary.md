@@ -49,7 +49,7 @@ Speedtronic's behavior of disabling `torch.compile` and rerunning a failed compi
 
 ## DataLoader position
 
-The current epoch, sampler, batch, and worker iterator state. Speedtronic 2.0.0 does not checkpoint this state.
+The current epoch, sampler, batch, and worker iterator state. Speedtronic 3.0.0 does not checkpoint this state.
 
 ## Distributed
 

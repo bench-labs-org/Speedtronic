@@ -1,3 +1,5 @@
+# Distributed
+
 ## DumbDiLoCo Overview
 
 _Hub-backed asynchronous distributed training concepts, topology, trust model, and lifecycle._
@@ -141,7 +143,7 @@ The master's outer aggregation runs in a background thread. By default, worker d
 
 In 2.0, delta dispatch is asynchronous by default. The training thread snapshots state, computes the delta, and enqueues one immutable job; a daemon uploader performs Hub I/O. A second boundary skips and logs while a job is in flight. Global polling uses a separate background lane and installs downloaded state only on the training thread.
 
-Set `async_delta_upload: false` and `async_global_poll: false` for the v1 synchronous behavior. See [Coordinator](distributed.md) and [migration](v2-overview-and-migration.md).
+Set `async_delta_upload: false` and `async_global_poll: false` for the v1 synchronous behavior. See [Coordinator](distributed.md) and [migration](migration.md).
 
 
 - Each node contributes at most one delta per outer round (its latest local step for the current base step).
@@ -437,7 +439,7 @@ coordinator.start()
 
 A real Hub token is resolved by the Hugging Face SDK; Speedtronic itself passes the configured token and does not define a separate token environment lookup.
 
-Related: [Overview](distributed.md), [Outer Loop](distributed.md), and [Security](operations.md).
+Related: [Overview](distributed.md), [Outer Loop](distributed.md), and [Security](security-and-limitations.md).
 
 
 ---
@@ -685,7 +687,7 @@ All `_retry` failures become `HubUnavailable`. Higher coordinator layers usually
 - Protect cache files from other local users.
 - Monitor unexpected remote paths and updates.
 
-Related: [Overview](distributed.md), [Outer Loop](distributed.md), and [Security](operations.md).
+Related: [Overview](distributed.md), [Outer Loop](distributed.md), and [Security](security-and-limitations.md).
 
 
 ---
@@ -1155,4 +1157,4 @@ Complex keys pass floating-state checks, but arithmetic converts to FP32. Imagin
 
 Safetensors protects the tensor container from arbitrary pickle code execution, but it does not authenticate writers, encrypt data, or validate numerical values.
 
-Related: [Hub Transport](distributed.md), [Outer Loop](distributed.md), and [Security](operations.md).
+Related: [Hub Transport](distributed.md), [Outer Loop](distributed.md), and [Security](security-and-limitations.md).

@@ -14,7 +14,7 @@ from speedtronic.cli import main
 def test_version_is_synchronized():
     root = Path(__file__).resolve().parents[1]
     metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    assert __version__ == "2.0.0"
+    assert __version__ == "3.0.0"
     assert metadata["project"]["version"] == __version__
 
 

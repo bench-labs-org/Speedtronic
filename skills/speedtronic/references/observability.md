@@ -1,3 +1,5 @@
+# Observability
+
 ## Metrics, Events, and Hooks
 
 _MetricLogger, memory reporting, event payloads, cadence, JSONL output, and hook error isolation._
@@ -297,7 +299,7 @@ Attach the logger to a directly constructed `Trainer`.
 
 ### YAML limitation
 
-`LoggingConfig` has no `hooks` list. Adding one to YAML raises `ConfigError`. Programmatic attachment is required in 2.0.0.
+`LoggingConfig` has no `hooks` list. Adding one to YAML raises `ConfigError`. Programmatic attachment is required in 3.0.0.
 
 ### Memory metrics
 

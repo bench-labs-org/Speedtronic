@@ -20,6 +20,8 @@ DOCS = ROOT / "docs"
 SKILL = REPO / "skills" / "speedtronic"
 REFS = SKILL / "references"
 
+PUBLIC_DOCS_URL = "https://speedtronic-docs.pages.dev"
+
 LAYOUT: dict[str, list[str]] = {
     "getting-started.md": [
         "index.md",
@@ -27,21 +29,21 @@ LAYOUT: dict[str, list[str]] = {
         "getting-started/core-concepts.md",
     ],
     "configuration.md": ["reference/configuration.md"],
-    "architecture.md": ["reference/architecture.md", "reference/runtime-and-trainer.md"],
-    "optimizers.md": ["v2/optimizers.md", "v2/roadmap.md"],
-    "scheduling-and-shapes.md": ["v2/scheduling.md", "v2/shape-validation.md"],
-    "v2-overview-and-migration.md": ["v2/index.md", "v2/migration.md"],
+    "training-api.md": ["reference/runtime-and-trainer.md"],
+    "optimizers.md": ["v2/optimizers.md"],
+    "performance.md": [
+        "v2/scheduling.md",
+        "v2/shape-validation.md",
+        "reference/precision.md",
+        "tutorials/local-performance.md",
+    ],
     "data.md": ["reference/data.md", "tutorials/custom-data.md"],
-    "models-and-extensions.md": [
+    "models.md": [
         "reference/reference-model.md",
         "reference/extensions.md",
         "tutorials/custom-model.md",
     ],
-    "precision-and-performance.md": [
-        "reference/precision.md",
-        "tutorials/local-performance.md",
-    ],
-    "checkpointing.md": ["reference/checkpointing.md", "tutorials/checkpoint-resume.md"],
+    "checkpoints.md": ["reference/checkpointing.md", "tutorials/checkpoint-resume.md"],
     "distributed.md": [
         "distributed/overview.md",
         "distributed/coordinator.md",
@@ -51,16 +53,11 @@ LAYOUT: dict[str, list[str]] = {
     ],
     "observability.md": ["reference/observability.md", "tutorials/observability.md"],
     "cli.md": ["reference/cli.md"],
-    "operations.md": [
-        "operations/packaging.md",
-        "operations/testing.md",
-        "operations/troubleshooting.md",
-        "operations/security-and-limitations.md",
-    ],
-    "examples-and-configs.md": ["examples/shipped-configs.md", "examples/shipped-examples.md"],
-    "project-structure.md": ["reference/source-inventory.md"],
-    "api-inventory.md": ["reference/generated-source-inventory.md"],
-    "glossary-and-tests.md": ["appendix/glossary.md", "appendix/test-map.md"],
+    "troubleshooting.md": ["operations/troubleshooting.md"],
+    "security-and-limitations.md": ["operations/security-and-limitations.md"],
+    "examples.md": ["examples/shipped-configs.md", "examples/shipped-examples.md"],
+    "migration.md": ["v2/migration.md"],
+    "glossary.md": ["appendix/glossary.md"],
 }
 
 PAGE_TO_REF = {page: ref for ref, pages in LAYOUT.items() for page in pages}
@@ -128,21 +125,36 @@ def strip_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return meta, body
 
 
+def _page_public_url(page: str) -> str:
+    route = page[:-3] if page.endswith(".md") else page
+    if route == "index":
+        route = ""
+    elif route.endswith("/index"):
+        route = route[: -len("/index")]
+    return f"{PUBLIC_DOCS_URL}/docs" + (f"/{route}" if route else "")
+
+
 def resolve_link(source: str, target: str) -> str | None:
+    path_part, _, fragment = target.partition("#")
     if target.startswith("/docs"):
-        route = target[len("/docs") :].strip("/")
+        route = path_part[len("/docs") :].strip("/")
         page = ROUTE_TO_PAGE.get(route)
-    elif target.startswith(("/", "#", "http://", "https://", "mailto:")):
+        fallback = PUBLIC_DOCS_URL + target
+    elif target.startswith(("/", "http://", "https://", "mailto:")):
         return None
     else:
         base = Path(source).parent.as_posix()
-        joined = posixpath.normpath(posixpath.join(base, target))
+        joined = posixpath.normpath(posixpath.join(base, path_part))
         page = joined if joined.endswith(".md") else f"{joined}.md"
+        fallback = _page_public_url(page) + (f"#{fragment}" if fragment else "")
     if page is None:
-        return None
+        return fallback if target.startswith("/docs") else None
     ref = PAGE_TO_REF.get(page)
-    # Reference files live inside references/; cross-links are sibling paths.
-    return ref
+    if ref is not None:
+        return ref
+    if (DOCS / page).exists():
+        return _page_public_url(page) + (f"#{fragment}" if fragment else "")
+    return fallback if target.startswith("/docs") else None
 
 
 def rewrite_links(text: str, source: str) -> str:
@@ -221,6 +233,9 @@ def port_page(page: str) -> str:
 
 def main() -> int:
     REFS.mkdir(parents=True, exist_ok=True)
+    for stale in REFS.glob("*.md"):
+        if stale.name not in LAYOUT:
+            stale.unlink()
     lines_written = 0
     for ref, pages in LAYOUT.items():
         for page in pages:
@@ -228,7 +243,8 @@ def main() -> int:
                 print(f"missing source page: {page}", file=sys.stderr)
                 return 1
         body = "\n\n---\n\n".join(port_page(page) for page in pages)
-        (REFS / ref).write_text(body.rstrip() + "\n", encoding="utf-8")
+        title = ref[:-3].replace("-", " ").title()
+        (REFS / ref).write_text(f"# {title}\n\n{body.rstrip()}\n", encoding="utf-8")
         lines_written += len(body.splitlines())
     print(f"wrote {len(LAYOUT)} reference files ({lines_written} lines)")
     return 0

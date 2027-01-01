@@ -3,6 +3,47 @@
 All notable Speedtronic changes are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## 3.0.0 - 2027-01-01
+
+### Fixed
+
+- Plain `optimizer.name: adamw` now optimizes every trainable parameter instead
+  of dropping Muon-eligible matrices.
+- Config parsing rejects quoted booleans and wrong scalar types instead of
+  coercing truthy strings.
+- DumbDiLoCo worker restart no longer duplicates upload threads; stop/restart
+  is bounded and refuses overlapping workers.
+- Boundary uploads are computed before a candidate global is installed, so
+  global polls cannot produce all-zero delta uploads.
+- DumbDiLoCo worker baselines follow the last installed global; the master
+  rejects stale base steps, non-finite deltas, and duplicate per-node rounds.
+- Master publication commits only after a successful publish; checkpoints no
+  longer capture uncommitted outer rounds. Hub cache is scoped per repository.
+- Local checkpoints, master state, and serialized dataset paths use
+  `weights_only=True`; `latest.json` cannot escape the checkpoint directory.
+- Hub repository privacy is verified; `model_file` paths and remote paths are
+  validated; the unsupported collaborator-grant API is no longer advertised.
+- Muon and AdamW have separate learning-rate controls; cautious updates use
+  canonical active-mask rescaling with unconditional decoupled weight decay;
+  `col_row` normalization order is correct; Muon momentum reloads as FP32.
+- Trainer rejects raw 3-D logits as a loss; attention masks are shared across
+  layers; microbatch loss accumulation avoids per-microbatch host syncs.
+- PDF export keeps internal links inside the document, adds bookmarks, tagged
+  structure, metadata, language, readable diagrams/code, and removes markers.
+- Agent Skill references are generated from canonical docs with per-file link
+  validation.
+- Documentation reconciles stale v1 claims and the Agent Skill now targets
+  training operators instead of framework developers.
+- Starter configs ship inside the package with `speedtronic init`.
+
+### Added
+
+- Pluggable DumbDiLoCo transports: Hugging Face Hub (default), filesystem,
+  optional S3 via `boto3`, and custom transport injection.
+- PDF export improvements and accessibility/reflow fixes for the docs site.
+- Additional tests for config types, safe loading, DumbDiLoCo state, and
+  transports.
+
 ## 2.0.0 - 2026-09-25
 
 ### Added

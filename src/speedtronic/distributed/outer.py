@@ -12,7 +12,6 @@ from typing import Any, Callable
 import torch
 
 from ..checkpoint import atomic_json_dump, atomic_torch_save, safe_torch_load
-from .hub import HubClient
 from .tensors import average_deltas, load_delta, parse_delta_path
 
 LOGGER = logging.getLogger("speedtronic.diloco")
@@ -79,7 +78,7 @@ class MasterOuterLoop:
 
     def __init__(
         self,
-        hub: HubClient,
+        hub: Any,
         state: dict[str, torch.Tensor],
         *,
         node_state_dir: str | Path,

@@ -1,3 +1,5 @@
+# Models
+
 ## Reference Transformer
 
 _Architecture, tensor flow, RoPE, grouped-query attention, SwiGLU, RMSNorm, weight tying, and loss behavior._
@@ -189,7 +191,7 @@ effective K/V heads: 8
 
 ### Custom model guidance
 
-The model registry and trainer do not require this architecture. Follow the [custom model tutorial](models-and-extensions.md), but remember that registry factories receive the fixed reference-model keyword set and the default config validates reference-oriented dimensions.
+The model registry and trainer do not require this architecture. Follow the [custom model tutorial](models.md), but remember that registry factories receive the fixed reference-model keyword set and the default config validates reference-oriented dimensions.
 
 
 ---
@@ -264,7 +266,7 @@ To make a CLI-visible model:
 
 ### Trainer model contract
 
-Accept a dictionary batch as keyword arguments or a tuple batch as `(inputs, labels)`. Return a direct loss, mapping with loss, or compatible causal logits. See [Runtime and Trainer](architecture.md).
+Accept a dictionary batch as keyword arguments or a tuple batch as `(inputs, labels)`. Return a direct loss, mapping with loss, or compatible causal logits. See [Runtime and Trainer](training-api.md).
 
 ### Gradient checkpointing convention
 
@@ -356,7 +358,7 @@ pip install 'speedtronic[logging]'
 | Internal extension seam | `SyncCoordinator` protocol and model checkpoint hook |
 | Private implementation | Names beginning with `_`; not stable API |
 
-The [generated inventory](api-inventory.md) lists all of these declarations and source lines.
+The [generated inventory](https://speedtronic-docs.pages.dev/docs/reference/generated-source-inventory) lists all of these declarations and source lines.
 
 
 ---
@@ -550,4 +552,4 @@ The trainer currently discards additional output-dictionary metrics. If metrics 
 - [ ] Custom batch shapes have a matching collator.
 - [ ] Gradient checkpointing exposes the optional hook.
 
-Related: [Extensions](models-and-extensions.md), [Data](data.md), and [Runtime and Trainer](architecture.md).
+Related: [Extensions](models.md), [Data](data.md), and [Runtime and Trainer](training-api.md).

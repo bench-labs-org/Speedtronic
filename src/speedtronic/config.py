@@ -253,10 +253,13 @@ class ShapeValidationConfig:
 @dataclass
 class DistributedConfig:
     enabled: bool = False
+    transport: str = "huggingface"
     mode: str = "dumb_diloco"
     role: str = "single"
     node_id: str | None = None
     collaborators: list[str] = field(default_factory=list)
+    s3_region: str | None = None
+    s3_endpoint_url: str | None = None
     inner_steps: int = 500
     poll_interval: float = 60.0
     outer_lr: float = 0.7
@@ -276,8 +279,13 @@ class DistributedConfig:
     async_global_poll: bool = True
 
     def __post_init__(self) -> None:
+        self.transport = str(self.transport).strip().lower()
         self.mode = str(self.mode).lower()
         self.role = str(self.role).lower()
+        if self.transport not in {"huggingface", "filesystem", "s3", "custom"}:
+            raise ConfigError(
+                "distributed.transport must be huggingface, filesystem, s3, or custom"
+            )
         if self.mode not in {"dumb_diloco", "single"}:
             raise ConfigError("distributed.mode must be 'dumb_diloco' or 'single'")
         if self.enabled and self.mode != "dumb_diloco":

@@ -2,14 +2,14 @@
 id: index
 title: Speedtronic Documentation
 sidebar_label: Overview
-description: Source-complete documentation for the Speedtronic 2.0.0 PyTorch training framework.
+description: Source-complete documentation for the Speedtronic 3.0.0 PyTorch training framework.
 ---
 
 # Speedtronic
 
 **GPU-agnostic PyTorch training, built for speed.**
 
-Speedtronic 2.0.0 is an alpha, architecture-neutral Python training framework. A run is assembled from a validated configuration, a registered `torch.nn.Module`, a data source, AdamW or hybrid Muon, an optional scheduler, precision handling, checkpoints, metrics, and—optionally—a Hub-backed DumbDiLoCo coordinator.
+Speedtronic 3.0.0 is an alpha, architecture-neutral Python training framework. A run is assembled from a validated configuration, a registered `torch.nn.Module`, a data source, AdamW or hybrid Muon, an optional scheduler, precision handling, checkpoints, metrics, and—optionally—a Hub-backed DumbDiLoCo coordinator.
 
 :::info Documentation scope
 
@@ -19,7 +19,7 @@ This site documents every local implementation module, every top-level class and
 
 ## Capability map
 
-| Area | What Speedtronic 2.0.0 provides |
+| Area | What Speedtronic 3.0.0 provides |
 |---|---|
 | Devices | CPU, CUDA, and Apple MPS selection |
 | Model contract | Any module following Speedtronic's loss/batch protocol |
@@ -87,7 +87,7 @@ flowchart TD
 ## Project identity
 
 - Package/distribution name: `speedtronic`
-- Version: `2.0.0`
+- Version: `3.0.0`
 - Python: `>=3.10`
 - PyTorch: `>=2.1`
 - License: Apache-2.0

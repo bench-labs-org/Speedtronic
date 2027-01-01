@@ -1,3 +1,5 @@
+# Cli
+
 ## Command-Line Interface
 
 _Complete reference for speedtronic train, speedtronic validate, and python -m speedtronic._
@@ -134,4 +136,4 @@ result = train_from_config(
 )
 ```
 
-`train_from_config()` accepts a config object or dictionary and returns `TrainResult`; see [Runtime and Trainer](architecture.md).
+`train_from_config()` accepts a config object or dictionary and returns `TrainResult`; see [Runtime and Trainer](training-api.md).

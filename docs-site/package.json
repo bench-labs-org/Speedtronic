@@ -1,8 +1,8 @@
 {
   "name": "speedtronic-docs",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "Comprehensive Docusaurus documentation for Speedtronic 2.0.0",
+  "description": "Comprehensive Docusaurus documentation for Speedtronic 3.0.0",
   "scripts": {
     "docusaurus": "docusaurus",
     "start": "docusaurus start",

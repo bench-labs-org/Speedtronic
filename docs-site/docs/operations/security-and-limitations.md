@@ -2,7 +2,7 @@
 id: security-and-limitations
 title: Security and Limitations
 sidebar_label: Security & Limits
-description: Trust boundaries, unsafe deserialization, Hub writer risks, known correctness issues, and non-goals in Speedtronic 2.0.0.
+description: Trust boundaries, safe deserialization, Hub writer risks, known correctness issues, and non-goals in Speedtronic 3.0.0.
 ---
 
 # Security and limitations
@@ -227,7 +227,7 @@ Complex state passes floating checks but arithmetic converts to float32, so imag
 
 ## Explicit non-goals
 
-Speedtronic 2.0.0 does not provide:
+Speedtronic 3.0.0 does not provide:
 
 - FSDP;
 - pipeline parallelism;
@@ -242,7 +242,7 @@ Speedtronic 2.0.0 does not provide:
 
 ## Recommended production posture
 
-1. Treat version 2.0.0 as alpha.
+1. Treat version 3.0.0 as alpha.
 2. Use trusted local checkpoint/dataset files only.
 3. Add regression tests for any distributed deployment scenario.
 4. Use a private Hub repository and one active master.

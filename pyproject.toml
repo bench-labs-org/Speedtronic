@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "speedtronic"
-version = "2.0.0"
+version = "3.0.0"
 description = "A fast, efficient, architecture-neutral training engine with DumbDiLoCo"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -56,6 +56,9 @@ dev = [
 logging = [
   "wandb>=0.16",
   "tensorboard>=2.14",
+]
+s3 = [
+  "boto3>=1.34",
 ]
 release = [
   "build>=1.2",

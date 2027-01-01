@@ -1,3 +1,5 @@
+# Examples
+
 ## Shipped Configurations
 
 _Line-by-line behavior of configs/smoke.yaml, configs/v2_smoke.yaml, and configs/diloco.yaml._
@@ -322,7 +324,7 @@ speedtronic train --config configs/diloco.yaml
 | Gradient checkpointing | No | No | Yes |
 | Distributed | Disabled | Disabled, async defaults | Disabled template |
 
-Related: [Configuration](configuration.md), [Quickstart](getting-started.md), and [Shipped Examples](examples-and-configs.md).
+Related: [Configuration](configuration.md), [Quickstart](getting-started.md), and [Shipped Examples](examples.md).
 
 
 ---
@@ -552,4 +554,4 @@ and use the same model, data contract, and repository.
 - Examples do not demonstrate data sharding across nodes.
 - Examples do not demonstrate custom metric hooks.
 
-Related: [DumbDiLoCo](distributed.md), [Shipped Configs](examples-and-configs.md), and [Security](operations.md).
+Related: [DumbDiLoCo](distributed.md), [Shipped Configs](examples.md), and [Security](security-and-limitations.md).

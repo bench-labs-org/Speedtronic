@@ -7,7 +7,7 @@ description: Tune accumulation, precision, workers, fused AdamW, compilation, gr
 
 # Local performance
 
-This page describes mechanisms implemented in Speedtronic 2.0.0 and their trade-offs. Repository tests are CPU-focused and do not validate every hardware path.
+This page describes mechanisms implemented in Speedtronic 3.0.0 and their trade-offs. Repository tests are CPU-focused and do not validate every hardware path.
 
 ## Gradient accumulation
 

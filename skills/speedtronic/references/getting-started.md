@@ -1,19 +1,21 @@
+# Getting Started
+
 ## Speedtronic Documentation
 
-_Source-complete documentation for the Speedtronic 2.0.0 PyTorch training framework._
+_Source-complete documentation for the Speedtronic 3.0.0 PyTorch training framework._
 **GPU-agnostic PyTorch training, built for speed.**
 
-Speedtronic 2.0.0 is an alpha, architecture-neutral Python training framework. A run is assembled from a validated configuration, a registered `torch.nn.Module`, a data source, AdamW or hybrid Muon, an optional scheduler, precision handling, checkpoints, metrics, and—optionally—a Hub-backed DumbDiLoCo coordinator.
+Speedtronic 3.0.0 is an alpha, architecture-neutral Python training framework. A run is assembled from a validated configuration, a registered `torch.nn.Module`, a data source, AdamW or hybrid Muon, an optional scheduler, precision handling, checkpoints, metrics, and—optionally—a Hub-backed DumbDiLoCo coordinator.
 
 > **Info** — Documentation scope
 >
 >
-> This site documents every local implementation module, every top-level class and function, every method, the v1 and v2 repository tests, all shipped configurations, both examples, and the packaging surface. The [generated source inventory](project-structure.md) is rebuilt from the Python AST during the documentation build. Documentation coverage is not the same as runtime test coverage; see the [test map](glossary-and-tests.md).
+> This site documents every local implementation module, every top-level class and function, every method, the v1 and v2 repository tests, all shipped configurations, both examples, and the packaging surface. The [generated source inventory](https://speedtronic-docs.pages.dev/docs/reference/source-inventory) is rebuilt from the Python AST during the documentation build. Documentation coverage is not the same as runtime test coverage; see the [test map](https://speedtronic-docs.pages.dev/docs/appendix/test-map).
 >
 
 ### Capability map
 
-| Area | What Speedtronic 2.0.0 provides |
+| Area | What Speedtronic 3.0.0 provides |
 |---|---|
 | Devices | CPU, CUDA, and Apple MPS selection |
 | Model contract | Any module following Speedtronic's loss/batch protocol |
@@ -31,7 +33,7 @@ Speedtronic 2.0.0 is an alpha, architecture-neutral Python training framework. A
 1. [Install and run the CPU smoke test](getting-started.md).
 2. Read [core concepts](getting-started.md).
 3. Choose a tutorial: custom model, custom data, performance, checkpointing, or observability.
-4. Use the [configuration reference](configuration.md) and [complete source inventory](project-structure.md) while integrating.
+4. Use the [configuration reference](configuration.md) and [complete source inventory](https://speedtronic-docs.pages.dev/docs/reference/source-inventory) while integrating.
 
 ### System shape
 
@@ -52,36 +54,36 @@ flowchart TD
 
 #### Learn the system
 
-- [Architecture](architecture.md) explains composition, training order, and state ownership.
-- [Runtime and Trainer](architecture.md) documents the public training API and its contracts.
+- [Architecture](https://speedtronic-docs.pages.dev/docs/reference/architecture) explains composition, training order, and state ownership.
+- [Runtime and Trainer](training-api.md) documents the public training API and its contracts.
 - [Configuration](configuration.md) lists every field, default, normalization rule, and precedence edge case.
 
 #### Explore v2
 
-- [v2 overview](v2-overview-and-migration.md)
+- [v2 overview](https://speedtronic-docs.pages.dev/docs/v2)
 - [Muon, Muon+, and cautious updates](optimizers.md)
-- [Out-of-order backprop scheduling](scheduling-and-shapes.md)
-- [Shape validation](scheduling-and-shapes.md)
-- [Migration and deferred decisions](v2-overview-and-migration.md)
+- [Out-of-order backprop scheduling](performance.md)
+- [Shape validation](performance.md)
+- [Migration and deferred decisions](migration.md)
 
 #### Build an integration
 
-- [Custom models](models-and-extensions.md)
+- [Custom models](models.md)
 - [Custom data](data.md)
 - [Observability hooks](observability.md)
 - [DumbDiLoCo](distributed.md)
 
 #### Operate the framework
 
-- [Testing](operations.md)
-- [Packaging](operations.md)
-- [Troubleshooting](operations.md)
-- [Security and limitations](operations.md)
+- [Testing](https://speedtronic-docs.pages.dev/docs/operations/testing)
+- [Packaging](https://speedtronic-docs.pages.dev/docs/operations/packaging)
+- [Troubleshooting](troubleshooting.md)
+- [Security and limitations](security-and-limitations.md)
 
 ### Project identity
 
 - Package/distribution name: `speedtronic`
-- Version: `2.0.0`
+- Version: `3.0.0`
 - Python: `>=3.10`
 - PyTorch: `>=2.1`
 - License: Apache-2.0
@@ -95,16 +97,34 @@ flowchart TD
 ## Local Quickstart
 
 _Install Speedtronic and run the bundled four-step CPU smoke configuration._
-This path runs entirely from a source checkout. It uses synthetic data, does not download a model or dataset, and does not require Hugging Face credentials.
+This path uses synthetic data, does not download a model or dataset, and does
+not require Hugging Face credentials. The installed package is self-sufficient
+because `speedtronic init` writes starter configurations from bundled templates.
 
 ### Prerequisites
 
 - Python 3.10 or newer
 - PyTorch 2.1 or newer
-- A writable checkout
+- A writable working directory
 - For CPU-only installation, install an appropriate PyTorch CPU wheel first when needed
 
-### Install from source
+### Install and run from PyPI
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install speedtronic
+
+speedtronic init --template smoke
+speedtronic validate --config smoke.yaml
+speedtronic train --config smoke.yaml --device cpu
+```
+
+`speedtronic init` accepts `smoke`, `v2_smoke`, and `diloco`; use `--output`
+to choose a path and `--force` to overwrite an existing file.
+
+### Install from a source checkout
 
 ```bash
 cd /path/to/speedtronic
@@ -113,6 +133,8 @@ python3 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
 ```
+
+A source checkout also ships the templates under `configs/`.
 
 The package installs the `speedtronic` console command. The equivalent module entry point is:
 
@@ -259,7 +281,7 @@ For each global step:
 8. Emit `train_step` metrics.
 9. Save a checkpoint at steps 2 and 4.
 
-Continue with [core concepts](getting-started.md) or the [architecture reference](architecture.md).
+Continue with [core concepts](getting-started.md) or the [architecture reference](https://speedtronic-docs.pages.dev/docs/reference/architecture).
 
 
 ---
@@ -403,4 +425,4 @@ These are separate state domains. A worker restart begins from the latest global
 - **Coordinator:** implement the `SyncCoordinator` protocol
 - **Metrics:** callables or objects with `on_event(event, payload)`
 
-See [architecture](architecture.md), [extensions](models-and-extensions.md), and [DumbDiLoCo](distributed.md).
+See [architecture](https://speedtronic-docs.pages.dev/docs/reference/architecture), [extensions](models.md), and [DumbDiLoCo](distributed.md).

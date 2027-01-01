@@ -33,6 +33,7 @@ compile: true
 gradient_checkpointing: true
 distributed:
   enabled: false
+  transport: huggingface
   mode: dumb_diloco
   role: single
   node_id: local

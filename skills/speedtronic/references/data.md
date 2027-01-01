@@ -1,3 +1,5 @@
+# Data
+
 ## Data Pipeline API
 
 _Speedtronic tokenizers, datasets, collators, infinite batching, and DataLoader construction._
@@ -194,7 +196,7 @@ data:
 
 Use `num_workers: 0` with the bundled text dataset unless you provide a sharding implementation.
 
-For the trainer-facing contracts, continue with [Runtime and Trainer](architecture.md) and [Custom data](data.md).
+For the trainer-facing contracts, continue with [Runtime and Trainer](training-api.md) and [Custom data](data.md).
 
 
 ---
@@ -385,4 +387,4 @@ DataLoader position is not checkpointed. Resume restarts iteration and may repea
 - [ ] Dataset files and checkpoints come from trusted sources.
 - [ ] Model/data vocabulary is consistent.
 
-Related: [Data API](data.md), [Custom Model](models-and-extensions.md), and [Checkpoint Resume](checkpointing.md).
+Related: [Data API](data.md), [Custom Model](models.md), and [Checkpoint Resume](checkpoints.md).

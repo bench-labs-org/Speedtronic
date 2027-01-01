@@ -1,3 +1,5 @@
+# Checkpoints
+
 ## Checkpoints and RNG
 
 _Atomic checkpoint files, pointer discovery, retention, trainer state schema, RNG capture, and resume limitations._
@@ -169,7 +171,7 @@ Local checkpoints, master `outer_state.pt`, and `data.dataset` files are loaded 
 - Do not use untrusted serialized datasets or state directories.
 - Expect approximate rather than exact DataLoader replay.
 
-See [Checkpoint and Resume](checkpointing.md) and [Security and Limitations](operations.md).
+See [Checkpoint and Resume](checkpoints.md) and [Security and Limitations](security-and-limitations.md).
 
 
 ---
@@ -348,4 +350,4 @@ This duplicates large tensors and increases checkpoint size and memory pressure.
 6. Expect possible data repetition after restore.
 7. Keep the previous checkpoint until the resumed run is validated.
 
-Related: [Checkpoint API](checkpointing.md), [CLI](cli.md), and [DumbDiLoCo recovery](distributed.md).
+Related: [Checkpoint API](checkpoints.md), [CLI](cli.md), and [DumbDiLoCo recovery](distributed.md).

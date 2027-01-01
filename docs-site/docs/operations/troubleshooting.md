@@ -18,7 +18,7 @@ Check:
 - section spelling;
 - top-level aliases (`name`, `seed`, `device`, `max_steps`, `output_dir`, `log_every`);
 - the current [configuration schema](../reference/configuration);
-- whether `logging.hooks` was added—hooks are programmatic in 2.0.0.
+- whether `logging.hooks` was added—hooks are programmatic in 3.0.0.
 
 ### `batch sizes must be positive`
 
@@ -261,7 +261,7 @@ Check:
 
 ### Repository grows continuously
 
-Expected in 2.0.0. Deltas are not deleted, global caches are not pruned, and all listed candidates are downloaded.
+Expected in 3.0.0. Deltas are not deleted, global caches are not pruned, and all listed candidates are downloaded.
 
 ### Unexpected optimizer reset
 

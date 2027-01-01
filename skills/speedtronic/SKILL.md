@@ -1,246 +1,275 @@
 ---
 name: speedtronic
 description: >-
-  Build, configure, run, debug, and optimize training jobs with Speedtronic, the
-  GPU-agnostic PyTorch training framework. Use when working with Speedtronic
-  configs or YAML, the `speedtronic train`/`validate` CLI, the Trainer and
-  runtime helpers, hybrid Muon/Muon+/cautious optimizers, out-of-order
-  backprop and shape validation, gradient accumulation and mixed precision,
-  checkpoints and resume, DumbDiLoCo multi-node training over the Hugging Face
-  Hub, custom models or datasets, or the reference transformer. Triggers on
-  "speedtronic", trainer/runtime/config APIs, Muon optimizer routing, OOO
-  backprop, DumbDiLoCo, or Speedtronic troubleshooting and packaging.
+  Use Speedtronic to configure, launch, monitor, resume, and optimize PyTorch
+  training runs. Covers `speedtronic init`, `validate`, and `train`; YAML
+  configs; micro-batch accumulation; AdamW and hybrid Muon/Muon+/cautious
+  optimizers; precision; checkpoint/resume; startup shape warnings; opt-in CUDA
+  out-of-order scheduling; DumbDiLoCo distributed training over Hugging Face
+  Hub, filesystem, S3, or a custom transport; metrics; and troubleshooting.
+  Triggers on "speedtronic", training with Speedtronic, editing or validating a
+  Speedtronic YAML, configuring optimizers, resuming a run, or diagnosing a
+  Speedtronic training job. Not for developing or contributing to the
+  Speedtronic framework itself.
 license: Apache-2.0
-compatibility: Requires Python 3.10+ and PyTorch 2.1+. Runs on CPU, CUDA, or MPS.
+compatibility: Requires Python 3.11+ and PyTorch 2.6+. Runs on CPU, CUDA, or MPS.
 metadata:
   author: BenchLabs
-  version: "2.0.0"
+  version: "3.0.0"
+  audience: training-agents
   upstream: https://github.com/bench-labs-org/Speedtronic
   docs: https://speedtronic-docs.pages.dev/
 ---
 
-# Speedtronic
+# Speedtronic training operations
 
-Speedtronic is a configuration-driven, architecture-neutral PyTorch training
-framework. You supply an `nn.Module` and a config; it supplies the loop,
-precision handling, accumulation, checkpointing, metrics, and optional
-Hub-backed DumbDiLoCo coordination.
+Speedtronic runs PyTorch training jobs from a validated YAML config. You supply
+the model, data, and training objective; Speedtronic supplies the loop,
+gradient accumulation, mixed precision, optimizer routing, checkpointing,
+metrics, and optional DumbDiLoCo distributed synchronization.
 
-Current version: **2.0.0** (`pip install speedtronic`).
-
-## When to use this skill
-
-Use it for anything involving the Speedtronic package: writing or debugging a
-config, using the CLI, wiring the `Trainer`/`runtime`, choosing an optimizer,
-enabling v2 systems features, checkpoint/resume, DumbDiLoCo, or extending the
-model registry and data pipeline.
-
-## Core mental model
-
-A run is assembled from independent pieces, all driven by one validated config:
-
-```text
-SpeedtronicConfig
-  ├── model      registered nn.Module factory
-  ├── data       dataset + loader (micro_batch_size → accumulation)
-  ├── optimizer  adamw (default) | muon (hybrid Muon + AdamW)
-  ├── scheduler  cosine | constant
-  ├── precision  auto | fp32 | bf16 | fp16
-  ├── checkpoint  atomic save, retention, resume
-  ├── logging     stdout/file/JSONL + programmatic hooks
-  ├── shape_validation  startup efficiency warnings
-  ├── ooo_backprop     opt-in CUDA stream scheduling
-  └── distributed      DumbDiLoCo master/worker coordination
-```
-
-`build_runtime(config)` wires all of it and returns a `Trainer`; `train_from_config`
-runs it. Unknown config keys are **rejected** rather than ignored.
+This skill is for an agent **training with Speedtronic**. It is not a guide to
+hacking the framework internals or releasing Speedtronic.
 
 ## Quick start
 
 ```bash
 pip install speedtronic
 
-# write a runnable starter config (also: v2_smoke, diloco)
+# write starter configs from bundled templates (smoke, v2_smoke, diloco)
 speedtronic init --template smoke
 
-# validate config (parses only; does not build the model or read data)
+# validate schema without launching a run
 speedtronic validate --config smoke.yaml
 
-# run the CPU smoke config
+# launch a CPU-safe synthetic training run
 speedtronic train --config smoke.yaml --device cpu
 
-# exercise the v2 optimizer/systems path
+# exercise Muon + cautious updates + shape/OOO paths on CPU
 speedtronic init --template v2_smoke
 speedtronic train --config v2_smoke.yaml --device cpu
 ```
 
-Python equivalent:
+`init` refuses to overwrite an existing file unless `--force` is passed.
 
-```python
-from speedtronic.runtime import train_from_config
+## Agent workflow for a training job
 
-result = train_from_config({
-    "run": {"max_steps": 4, "device": "cpu"},
-    "model": {"name": "reference_transformer", "vocab_size": 128,
-              "max_seq_len": 32, "n_layer": 2, "n_head": 4,
-              "n_kv_head": 2, "d_model": 64, "d_ff": 128},
-    "data": {"micro_batch_size": 1, "target_batch_size": 2, "num_tokens": 64},
-    "precision": {"mode": "fp32"},
-})
-print(result.steps, result.final_loss)
-```
+1. **Inspect the goal and inputs.** Identify the model class/factory, dataset
+   or file, target number of steps, device, precision, and whether this is a
+   single-node or DumbDiLoCo run.
+2. **Start from a known template** (`smoke`, `v2_smoke`, or `diloco`) and edit
+   the minimum fields. Do not invent config keys: unknown keys fail fast.
+3. **Validate first.** `speedtronic validate --config <file>` parses and prints
+   the resolved config (with secrets redacted). Use `--format json` for
+   programmatic checks. Validation does not open data files or instantiate the
+   model.
+4. **Launch.** `speedtronic train --config <file>` with optional
+   `--device`, `--max-steps`, `--output-dir`, and `--resume`.
+5. **Read the events.** `train_start` reports resolved device/precision,
+   accumulation steps, parameter count, shape alignment/warnings, and OOO
+   scheduling state. `train_step` reports loss, learning rate, throughput,
+   sample/token counts, and micro-batch count. Empty/step-skip events explain
+   overflows.
+6. **Persist and resume.** Checkpoints go under `run.output_dir`; `max_steps`
+   is an absolute target. A run already at target performs no updates.
+7. **Tune deliberately.** Change one axis at a time: learning rate(s), batch
+   accumulation, precision, data workers, compile, or optimizer mode. Compare
+   loss and throughput; do not claim a speedup without measuring.
 
-## Minimal working config
-
-```yaml
-run:      { max_steps: 100, device: auto, output_dir: runs/demo }
-model:    { name: reference_transformer, vocab_size: 256, max_seq_len: 64 }
-data:     { micro_batch_size: 2, target_batch_size: 8 }
-optimizer: { name: adamw, lr: 0.0003 }
-precision: { mode: auto }
-```
-
-## Key behaviors that are easy to get wrong
-
-These are the highest-value facts. Verify against the reference files before
-asserting anything else.
-
-- **Accumulation.** `micro_batch_size` is what the loader emits;
-  `target_batch_size` is the effective batch. `target_batch_size` must be
-  divisible by `micro_batch_size`; the trainer derives
-  `accumulation_steps = target // micro` and backpropagates `loss / K`.
-- **`max_steps` is an absolute target, not a count of extra work.** Resuming a
-  run already at the target performs no updates.
-- **Scheduler horizon.** `scheduler.max_steps` defaults to 1000, but when a
-  shorter `run.max_steps` is set and the scheduler is left at that default,
-  Speedtronic adopts the run target. Set it explicitly to diverge.
-- **Causal labels are already shifted.** Speedtronic datasets emit one
-  next-token label per input position. Do **not** shift again in a custom model
-  or trainer path, or the first target is skipped.
-- **Muon is hybrid, not global.** Only hidden 2-D matrices go to Muon.
-  Embeddings, LM heads/classifiers, norm weights, and biases stay on AdamW.
-  Switching `optimizer.name: muon` does not move embeddings to Muon.
-- **Muon+ requires Muon.** `muon_plus: true` with `name: adamw` is a config
-  error.
-- **OOO backprop is opt-in and CUDA-only in its active path.** It is a no-op on
-  CPU/MPS, disabled when `compile: true`, and currently correctness-first
-  (conservative stream synchronization), so expect no guaranteed speedup.
-- **AoT scheduling is deliberately not implemented.** It is deferred as
-  subsumed by `torch.compile`; there is no `aot_scheduling` flag.
-- **DumbDiLoCo is asynchronous by default.** One upload may be in flight; a
-  boundary that finds the slot busy skips and logs rather than blocking. Set
-  `async_delta_upload: false` and `async_global_poll: false` for the
-  synchronous path.
-- **Shape validation warns, it never fails.** It never mutates config or model.
-- **Secrets.** `speedtronic validate` redacts `distributed.token`; checkpoints
-  and `config.save()` redact it too. Prefer `HF_TOKEN` over YAML tokens.
-- **Resume is approximate.** DataLoader position, sampler state, and worker RNG
-  are not checkpointed.
-
-## Optimizer selection (v2)
+## Config essentials
 
 ```yaml
-optimizer: muon        # scalar shorthand
-muon_plus: true        # root-level alias also accepted
-cautious: true
-```
-
-Full mapping form:
-
-```yaml
+run:
+  name: demo
+  max_steps: 100
+  device: auto          # auto | cpu | cuda | mps
+  output_dir: runs/demo
+model:
+  name: reference_transformer
+  vocab_size: 256
+  max_seq_len: 64
+data:
+  micro_batch_size: 2
+  target_batch_size: 8  # accumulation_steps = 8 / 2 = 4
 optimizer:
-  name: muon            # adamw | muon
+  name: adamw           # adamw | muon
   lr: 0.0003
-  muon_plus: false
+scheduler:
+  name: cosine
+  warmup_steps: 10
+  max_steps: 100
+precision:
+  mode: auto            # auto | fp32 | bf16 | fp16
+checkpoint:
+  enabled: true
+  directory: checkpoints
+  every_steps: 50
+  keep_last: 3
+```
+
+### Facts agents get wrong
+
+- **`target_batch_size` must be divisible by `micro_batch_size`.** The
+  accumulation factor is derived; do not set it independently.
+- **`max_steps` is an absolute global target.** Resuming with the same target
+  continues from the checkpoint; if already there, it is a no-op.
+- **Quoted booleans are rejected.** YAML `"false"` is a string, not a boolean;
+  use unquoted `false`.
+- **Datasets emit already-shifted next-token labels.** Do not shift same-length
+  labels again in a custom model; use full logits for `T` labels or `logits[:, :-1]`
+  for `T-1` labels.
+- **AdamW mode owns every trainable parameter.** Muon mode routes hidden
+  `nn.Linear` matrices to Muon and leaves embeddings, heads, norms, biases, and
+  other parameters on AdamW. Explicitly mark custom modules with
+  `_speedtronic_optimizer_role = "muon"` or `"adamw"` if needed.
+- **Muon and AdamW have separate learning rates.** Use `muon_lr` and
+  `adamw_lr`; both fall back to `lr` when omitted. Typical Muon learning rates
+  are much larger than AdamW's; do not blindly reuse one value.
+- **`muon_plus` requires `optimizer.name: muon`.**
+- **Cautious updates rescale aligned entries and apply decoupled weight decay
+  unconditionally.** `cautious: true` works with AdamW and Muon but disables
+  fused AdamW.
+- **OOO backprop is opt-in and CUDA-only in its active path.** It is a no-op
+  on CPU/MPS, disabled when `compile: true`, and currently conservative; do not
+  promise a speedup.
+- **Shape validation never fails or mutates config.** It prints warnings with a
+  nearby alignment suggestion when that suggestion remains valid.
+- **`speedtronic validate` redacts `distributed.token`.** Checkpoints and
+  `config.save()` also redact it; prefer environment/HF authentication anyway.
+- **Checkpoints and datasets load with `weights_only=True`.** Arbitrary pickle
+  dataset classes are rejected; pass Dataset objects programmatically or use a
+  safe tensor/primitive file. `latest.json` is constrained to local
+  `step_<digits>.pt` names.
+- **Resume does not restore exact DataLoader position.** Expect approximate
+  replay; repeated `fit()` also starts a new data iteration unless you handle
+  state yourself.
+- **The trainer forces a final checkpoint** after a successful fit even if the
+  final step is off interval.
+- **DumbDiLoCo is asynchronous by default.** The boundary uploads a
+  pseudo-gradient against the last installed global, then installs any newer
+  global. The master accepts only deltas based on its current outer step, one
+  delta per node per round. The upload queue is one-slot; overflow skips and
+  logs rather than blocking.
+
+## Optimizer selection
+
+```yaml
+# Plain AdamW (default)
+optimizer:
+  name: adamw
+  lr: 0.0003
+
+# Hybrid Muon + AdamW
+optimizer:
+  name: muon
+  muon_plus: true
   cautious: false
-  muon_momentum: 0.95
-  muon_ns_steps: 5
-  muon_norm_eps: 1.0e-8
+  muon_lr: 0.02
+  adamw_lr: 0.0003
+  weight_decay: 0.1
 ```
 
-Muon uses a pure-PyTorch Newton–Schulz iteration — no custom CUDA kernel, no
-SVD, no hardware-locked dependency. A module can override routing with
-`_speedtronic_optimizer_role = "muon" | "adamw"`.
+Muon uses pure-PyTorch Newton–Schulz orthogonalization on hidden 2-D linear
+matrices. `cautious: true` masks gradient-misaligned entries; test convergence
+because it is an optimization-policy change, not just a speed switch.
 
-Muon may change which solution a model selects, not only how fast it trains.
-Benchmark convergence, not just throughput.
+## Precision and performance
 
-## Custom models and data
+- `precision.mode: auto` resolves per device; explicit unsupported modes fall
+  back to FP32. Check `train_start` or `precision` events.
+- `compile: true` and `ooo_backprop: true` are mutually exclusive; OOO is
+  ignored when compile is enabled.
+- `gradient_checkpointing: true` calls `model.set_gradient_checkpointing(True)`
+  if the model provides it.
+- Use `speedtronic validate` plus `train_start` to inspect resolved precision,
+  device, accumulation, shape alignment, and scheduler target before a long
+  run.
 
-A model maps a batch to a loss: return a tensor, `{"loss": ...}`, or a tuple
-whose first element is the loss. Expose `set_gradient_checkpointing(enabled)`
-to support `gradient_checkpointing: true`.
+## Checkpoints and resume
 
-```python
-import torch
-from torch import nn
-from torch.nn import functional as F
-from speedtronic import register_model
-
-class SmallCausalLM(nn.Module):
-    def __init__(self, vocab_size, d_model):
-        super().__init__()
-        self.embedding = nn.Embedding(vocab_size, d_model)
-        self.output = nn.Linear(d_model, vocab_size)
-
-    def forward(self, input_ids, labels=None, attention_mask=None):
-        logits = self.output(self.embedding(input_ids))
-        if labels is None:
-            return {"logits": logits}
-        return {"logits": logits, "loss": F.cross_entropy(
-            logits.reshape(-1, logits.shape[-1]), labels.reshape(-1),
-            ignore_index=-100)}
-
-@register_model("my_model")
-def make_model(**kwargs):
-    return SmallCausalLM(kwargs["vocab_size"], kwargs["d_model"])
+```bash
+speedtronic train --config run.yaml --resume
+speedtronic train --config run.yaml --max-steps 500 --resume
 ```
 
-Registration is process-local; a separate `speedtronic train` process needs an
-application import step to discover a custom factory.
+`--max-steps` updates the run and scheduler targets. `--output-dir` changes
+the checkpoint base; keep it stable when resuming. Checkpoints include model,
+optimizer, scheduler, RNG, counters, redacted config, scaler state, and
+coordinator state (including one recoverable pending upload).
 
-For data, pass any `Dataset`/`IterableDataset` via `build_dataloader(...,
-dataset=..., tokenizer=...)`.
+## DumbDiLoCo distributed training
 
-## Reference map
+```yaml
+distributed:
+  enabled: true
+  transport: huggingface   # huggingface | filesystem | s3
+  role: master             # master | worker
+  node_id: node-a
+  repo_id: my-org/my-run   # HF repo, local directory, or S3 bucket/prefix
+  inner_steps: 500
+  poll_interval: 60
+  outer_lr: 0.7
+  outer_momentum: 0.9
+  async_delta_upload: true
+  async_global_poll: true
+```
 
-Load only what the task needs — these are large files.
+- Use one master per repository/root and a unique `node_id` per worker.
+- The master verifies a private Hub repository and refuses to publish to a
+  public one. For filesystem/S3, choose appropriate local/cloud permissions.
+- `transport: filesystem` treats `repo_id` as a shared directory; `transport:
+  s3` treats it as `<bucket>/<prefix>` and requires `boto3` to be installed.
+- Custom transports can be injected programmatically by passing any object
+  implementing the repository transport protocol to
+  `DumbDiLoCoCoordinator(hub=...)`.
+- Keep the output directory and transport consistent across restarts. Worker
+  resumes refresh the latest global before local work.
+- Set `async_delta_upload: false` and `async_global_poll: false` only for
+  debugging or deterministic transport tests.
+
+## Observability and troubleshooting
+
+- `MetricLogger` writes text/log files/JSONL and calls hooks; event emission is
+  serialized across threads. Hooks are programmatic, not YAML fields.
+- Common diagnostics: `speedtronic validate`; inspect `train_start`/`train_step`;
+  check checkpoint `latest.json`; check `shape_warning`, `ooo_backprop`,
+  `compile`, `optimizer_step_skipped`, `delta_upload_*`, and `outer_step`
+  events.
+- For failed Hub/distributed connections, verify credentials, repo privacy,
+  `node_id`, `repo_id`/transport, role, and permissions. A master refuses to
+  bootstrap after a metadata read failure rather than overwriting remote state.
+- Do not print or commit tokens. Use environment/HF authentication and
+  redacted config output.
+
+## Training reference map
+
+Load only what the task needs:
 
 | Task | Read |
 |---|---|
-| Install, first run, core concepts | `references/getting-started.md` |
+| First run, core concepts | `references/getting-started.md` |
 | Every config field and validation rule | `references/configuration.md` |
-| Trainer/runtime internals, architecture | `references/architecture.md` |
-| Muon, Muon+, cautious, deferred roadmap | `references/optimizers.md` |
-| OOO backprop, shape validation | `references/scheduling-and-shapes.md` |
-| v2 overview and 0.1.0 → 2.0.0 migration | `references/v2-overview-and-migration.md` |
+| Python Trainer/build_runtime API | `references/training-api.md` |
+| AdamW/Muon/Muon+/cautious details | `references/optimizers.md` |
+| OOO scheduling, shapes, precision, perf | `references/performance.md` |
 | Datasets, collators, DataLoader | `references/data.md` |
-| Reference transformer, registry, extensions | `references/models-and-extensions.md` |
-| Precision, fused AdamW, perf tuning | `references/precision-and-performance.md` |
-| Checkpoints, resume semantics | `references/checkpointing.md` |
-| DumbDiLoCo, Hub transport, outer loop | `references/distributed.md` |
+| Reference transformer and custom models | `references/models.md` |
+| Checkpoints and resume | `references/checkpoints.md` |
+| DumbDiLoCo and transports | `references/distributed.md` |
 | Metrics, hooks, W&B/TensorBoard | `references/observability.md` |
-| CLI flags and exit codes | `references/cli.md` |
-| Packaging, testing, troubleshooting, security | `references/operations.md` |
-| Shipped configs and examples | `references/examples-and-configs.md` |
-| Repo/module map and evidence labels | `references/project-structure.md` |
-| Full AST signature inventory | `references/api-inventory.md` |
-| Glossary and test-to-source map | `references/glossary-and-tests.md` |
+| CLI flags, init, validate, train | `references/cli.md` |
+| Symptom-to-cause table | `references/troubleshooting.md` |
+| Security and known limitations | `references/security-and-limitations.md` |
+| Shipped configs and examples | `references/examples.md` |
+| Upgrading older configs | `references/migration.md` |
+| Terms and definitions | `references/glossary.md` |
 
-## Debugging order
+## Scope guardrails
 
-1. `speedtronic validate --config <file>` — catches config errors first.
-2. Confirm the run reaches `train_start` and read its `shape_warning_count`
-   and `ooo_backprop` events.
-3. Check `train_step` metrics: loss, `lr`, throughput, microbatch count.
-4. For distributed, read the `delta_upload_*`, `outer_step`, and
-   `shape_warning` events rather than assuming transport succeeded.
-5. Consult `references/operations.md` for known limitations and
-   `references/troubleshooting`-style symptom tables inside it.
-
-## Non-goals
-
-No FSDP, pipeline/tensor parallelism, model zoo, tokenizer training, hosted
-dashboard, or public/adversarial distributed participation. FP8, MoE layers,
-and Sophia are deferred. Treat 2.0.0 as alpha.
+- Do not edit the Speedtronic package itself to make a training run work; use
+  configuration, custom modules/datasets via Python, or a custom transport.
+- Do not use untrusted `.pt` files; loading is `weights_only=True`, but large
+  or malformed tensors can still exhaust resources.
+- Do not claim OOO/Muon speedups without measured training results; Muon can
+  change the selected solution, not just speed.
+- Treat `3.0.0` as alpha and keep the limitations page in mind.
