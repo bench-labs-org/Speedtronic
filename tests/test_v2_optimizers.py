@@ -133,6 +133,81 @@ def test_non_linear_custom_matrix_defaults_to_adamw():
     assert len(routing.adamw) == 1
 
 
+def test_muon_uses_separate_learning_rates():
+    model = nn.Linear(4, 4)
+    config = SpeedtronicConfig.from_dict(
+        {"optimizer": {"name": "muon", "muon_lr": 0.02, "adamw_lr": 0.0003}}
+    )
+    optimizer = build_optimizer(model, config, torch.device("cpu"))
+    by_algorithm = {group["algorithm"]: group["lr"] for group in optimizer.param_groups}
+    assert by_algorithm["muon"] == 0.02
+    assert by_algorithm["adamw"] == 0.0003
+
+
+def test_cautious_weight_decay_is_unconditional_and_mask_is_rescaled():
+    class FixedUpdate(torch.optim.Optimizer):
+        def __init__(self, params):
+            super().__init__(params, {"lr": 0.1, "weight_decay": 0.0})
+
+        def step(self, closure=None):
+            loss = closure() if closure is not None else None
+            with torch.no_grad():
+                for group in self.param_groups:
+                    for parameter in group["params"]:
+                        parameter.sub_(torch.tensor([0.1, 0.1, -0.1, -0.1]))
+
+            return loss
+
+    parameter = nn.Parameter(torch.zeros(4))
+    optimizer = CautiousOptimizer(FixedUpdate([parameter]))
+    parameter.grad = torch.ones(4)
+    loss = optimizer.step()
+    assert loss is None
+    # The two aligned entries keep their update, rescaled from 50% density to
+    # 2x; misaligned entries are reverted.
+    assert torch.allclose(parameter, torch.tensor([-0.2, -0.2, 0.0, 0.0]))
+
+    decay = nn.Parameter(torch.tensor([-1.0]))
+    adamw = CautiousOptimizer(torch.optim.AdamW([decay], lr=0.1, weight_decay=10.0))
+    decay.grad = torch.zeros(1)
+    adamw.step()
+    assert torch.allclose(decay, torch.tensor([0.0]))
+
+
+def test_cautious_forwards_closure_to_base():
+    model = nn.Linear(2, 2)
+    calls = []
+    optimizer = CautiousOptimizer(torch.optim.SGD(model.parameters(), lr=0.1))
+
+    def closure():
+        calls.append(True)
+        return torch.tensor(1.0)
+
+    loss = optimizer.step(closure)
+    assert calls == [True]
+    assert loss == torch.tensor(1.0)
+
+
+def test_muon_momentum_stays_fp32_after_load():
+    parameter = nn.Parameter(torch.randn(4, 4, dtype=torch.bfloat16))
+    optimizer = Muon([parameter], lr=0.1)
+    parameter.grad = torch.randn_like(parameter)
+    optimizer.step()
+    state = optimizer.state_dict()
+    restored_param = nn.Parameter(torch.randn(4, 4, dtype=torch.bfloat16))
+    restored = Muon([restored_param], lr=0.1)
+    restored.load_state_dict(state)
+    assert restored.state[restored_param]["momentum_buffer"].dtype == torch.float32
+
+
+def test_col_row_normalization_is_not_col_only():
+    update = torch.randn(4, 3)
+    col = post_polar_normalize(update, mode="col")
+    col_row = post_polar_normalize(update, mode="col_row")
+    assert not torch.allclose(col, col_row)
+    assert torch.allclose(col_row.square().sum(dim=1).sqrt(), torch.ones(4), atol=1e-4)
+
+
 def test_hybrid_optimizer_forwards_closure_once():
     model = nn.Linear(2, 2)
     config = SpeedtronicConfig.from_dict({"optimizer": {"name": "muon"}})

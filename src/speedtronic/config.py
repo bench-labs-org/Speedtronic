@@ -119,9 +119,12 @@ class OptimizerConfig:
     grad_clip: float | None = None
     muon_plus: bool = False
     cautious: bool = False
+    muon_lr: float | None = None
+    adamw_lr: float | None = None
     muon_momentum: float = 0.95
     muon_ns_steps: int = 5
     muon_norm_eps: float = 1e-8
+    muon_eps: float = 1e-7
 
     def __post_init__(self) -> None:
         self.name = str(self.name).strip().lower()
@@ -129,6 +132,10 @@ class OptimizerConfig:
             raise ConfigError("optimizer.name must be 'adamw' or 'muon'")
         if self.lr <= 0:
             raise ConfigError("optimizer.lr must be positive")
+        if self.muon_lr is not None and self.muon_lr <= 0:
+            raise ConfigError("optimizer.muon_lr must be positive")
+        if self.adamw_lr is not None and self.adamw_lr <= 0:
+            raise ConfigError("optimizer.adamw_lr must be positive")
         if len(self.betas) != 2 or not all(0 <= b < 1 for b in self.betas):
             raise ConfigError("optimizer.betas must contain two values in [0, 1)")
         if self.eps <= 0 or self.weight_decay < 0:
@@ -143,8 +150,8 @@ class OptimizerConfig:
             raise ConfigError("optimizer.muon_momentum must be in [0, 1)")
         if self.muon_ns_steps <= 0:
             raise ConfigError("optimizer.muon_ns_steps must be positive")
-        if self.muon_norm_eps <= 0:
-            raise ConfigError("optimizer.muon_norm_eps must be positive")
+        if self.muon_norm_eps <= 0 or self.muon_eps <= 0:
+            raise ConfigError("optimizer Muon epsilon values must be positive")
 
 
 @dataclass

@@ -100,10 +100,21 @@ def post_polar_normalize(
         return update
 
     work = update.float() if update.dtype in {torch.float16, torch.bfloat16} else update
-    if mode in {"row", "row_col"}:
-        work = work / torch.sqrt(work.square().sum(dim=1, keepdim=True) + eps)
-    if mode in {"col", "col_row", "row_col"}:
-        work = work / torch.sqrt(work.square().sum(dim=0, keepdim=True) + eps)
+
+    def normalize_rows(tensor: torch.Tensor) -> torch.Tensor:
+        return tensor / torch.sqrt(tensor.square().sum(dim=1, keepdim=True) + eps)
+
+    def normalize_columns(tensor: torch.Tensor) -> torch.Tensor:
+        return tensor / torch.sqrt(tensor.square().sum(dim=0, keepdim=True) + eps)
+
+    if mode == "row":
+        work = normalize_rows(work)
+    elif mode == "col":
+        work = normalize_columns(work)
+    elif mode == "row_col":
+        work = normalize_columns(normalize_rows(work))
+    elif mode == "col_row":
+        work = normalize_rows(normalize_columns(work))
     return work.to(dtype=update.dtype)
 
 
@@ -214,6 +225,12 @@ class Muon(Optimizer):
             raise ValueError("Muon learning rate must be positive")
         if not 0 <= momentum < 1:
             raise ValueError("Muon momentum must be in [0, 1)")
+        if int(ns_steps) <= 0:
+            raise ValueError("Muon Newton-Schulz steps must be positive")
+        if weight_decay < 0:
+            raise ValueError("Muon weight decay must be non-negative")
+        if eps <= 0 or norm_eps <= 0:
+            raise ValueError("Muon epsilon values must be positive")
         defaults = {
             "lr": float(lr),
             "momentum": float(momentum),
@@ -270,6 +287,13 @@ class Muon(Optimizer):
                     raise RuntimeError("Muon does not support sparse gradients")
         return loss
 
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        super().load_state_dict(state_dict)
+        for state in self.state.values():
+            buffer = state.get("momentum_buffer")
+            if isinstance(buffer, torch.Tensor):
+                state["momentum_buffer"] = buffer.float()
+
 
 class HybridOptimizer(Optimizer):
     """One optimizer facade combining Muon matrices and AdamW parameters."""
@@ -288,6 +312,7 @@ class HybridOptimizer(Optimizer):
         muon_momentum: float = 0.95,
         muon_ns_steps: int = 5,
         muon_norm_eps: float = 1e-8,
+        muon_eps: float = 1e-7,
         muon_plus: bool = False,
     ) -> None:
         if not muon_params and not adamw_params:
@@ -302,6 +327,7 @@ class HybridOptimizer(Optimizer):
                     "momentum": float(muon_momentum),
                     "ns_steps": int(muon_ns_steps),
                     "norm_eps": float(muon_norm_eps),
+                    "eps": float(muon_eps),
                     "muon_plus": bool(muon_plus),
                     "weight_decay": float(weight_decay),
                 }
@@ -326,6 +352,7 @@ class HybridOptimizer(Optimizer):
                 momentum=muon_momentum,
                 ns_steps=muon_ns_steps,
                 norm_eps=muon_norm_eps,
+                eps=muon_eps,
                 muon_plus=muon_plus,
                 weight_decay=weight_decay,
             )
@@ -360,7 +387,15 @@ class HybridOptimizer(Optimizer):
     def _sync_children(self) -> None:
         if self._muon is not None:
             for outer, inner in zip(self.param_groups, self._muon.param_groups):
-                for key in ("lr", "weight_decay", "momentum", "ns_steps", "norm_eps", "muon_plus"):
+                for key in (
+                    "lr",
+                    "weight_decay",
+                    "momentum",
+                    "ns_steps",
+                    "norm_eps",
+                    "eps",
+                    "muon_plus",
+                ):
                     inner[key] = outer[key]
         if self._adam is not None:
             adam_group = next(
@@ -386,6 +421,14 @@ class HybridOptimizer(Optimizer):
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         super().load_state_dict(state_dict)
+        for group in self.param_groups:
+            if group.get("algorithm") != "muon":
+                continue
+            for parameter in group["params"]:
+                state = self.state.get(parameter, {})
+                buffer = state.get("momentum_buffer")
+                if isinstance(buffer, torch.Tensor):
+                    state["momentum_buffer"] = buffer.float()
         self._bind_children()
         self._sync_children()
 
@@ -415,25 +458,29 @@ class CautiousOptimizer(Optimizer):
 
     @torch.no_grad()
     def step(self, closure: Any | None = None) -> Any:
-        loss = None
-        if closure is not None:
-            with torch.enable_grad():
-                loss = closure()
-        before = {
-            parameter: parameter.detach().clone()
-            for group in self.param_groups
-            for parameter in group["params"]
-        }
-        self.base.step()
-        for parameter, old_value in before.items():
-            if parameter.grad is None:
-                continue
+        before: dict[torch.Tensor, tuple[torch.Tensor, dict[str, Any]]] = {}
+        original_weight_decay: dict[int, float] = {}
+        for group in self.param_groups:
+            if "weight_decay" in group:
+                original_weight_decay[id(group)] = float(group["weight_decay"])
+                group["weight_decay"] = 0.0
+            for parameter in group["params"]:
+                if parameter.grad is not None:
+                    before[parameter] = (parameter.detach().clone(), group)
+        try:
+            loss = self.base.step(closure)
+        finally:
+            for group in self.param_groups:
+                if id(group) in original_weight_decay:
+                    group["weight_decay"] = original_weight_decay[id(group)]
+        for parameter, (old_value, group) in before.items():
             direction = old_value - parameter
-            mask = (direction * parameter.grad) > 0
-            # This is the cautious update rule from the v2 addendum: keep
-            # aligned entries and revert non-aligned entries without inventing
-            # an extra learning-rate multiplier.
-            parameter.copy_(old_value - direction * mask.to(dtype=direction.dtype))
+            mask = ((direction * parameter.grad) > 0).to(dtype=direction.dtype)
+            scale = mask / mask.mean().clamp(min=1e-3)
+            lr = float(group.get("lr", 0.0))
+            weight_decay = original_weight_decay.get(id(group), 0.0)
+            decayed = old_value * (1.0 - lr * weight_decay) if weight_decay else old_value
+            parameter.copy_(decayed - direction * scale)
         return loss
 
     def zero_grad(self, set_to_none: bool = True) -> None:
@@ -490,6 +537,8 @@ def build_v2_optimizer(
             adamw_params = list({id(parameter): parameter for parameter in adamw_params}.values())
 
     lr = float(optimizer_config.lr)
+    muon_lr = float(getattr(optimizer_config, "muon_lr", None) or lr)
+    adamw_lr = float(getattr(optimizer_config, "adamw_lr", None) or lr)
     betas = tuple(float(value) for value in optimizer_config.betas)
     eps = float(optimizer_config.eps)
     weight_decay = float(optimizer_config.weight_decay)
@@ -508,7 +557,7 @@ def build_v2_optimizer(
 
     if name == "adamw":
         kwargs: dict[str, Any] = {
-            "lr": lr,
+            "lr": adamw_lr,
             "betas": betas,
             "eps": eps,
             "weight_decay": weight_decay,
@@ -524,8 +573,8 @@ def build_v2_optimizer(
         optimizer = HybridOptimizer(
             muon_params,
             adamw_params,
-            muon_lr=lr,
-            adamw_lr=lr,
+            muon_lr=muon_lr,
+            adamw_lr=adamw_lr,
             betas=betas,
             eps=eps,
             weight_decay=weight_decay,
@@ -533,6 +582,7 @@ def build_v2_optimizer(
             muon_momentum=float(getattr(optimizer_config, "muon_momentum", 0.95)),
             muon_ns_steps=int(getattr(optimizer_config, "muon_ns_steps", 5)),
             muon_norm_eps=float(getattr(optimizer_config, "muon_norm_eps", 1e-8)),
+            muon_eps=float(getattr(optimizer_config, "muon_eps", 1e-7)),
             muon_plus=bool(getattr(optimizer_config, "muon_plus", False)),
         )
 
